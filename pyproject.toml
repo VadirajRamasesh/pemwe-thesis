@@ -1,0 +1,9 @@
+[project]
+name = "pemwe"
+version = "0.0.1"
+description = "PEM water electrolysis degradation analysis (Master's thesis)"
+requires-python = ">=3.10"
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]

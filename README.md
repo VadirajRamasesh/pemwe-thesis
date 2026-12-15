@@ -1,0 +1,12 @@
+# PEMWE degradation thesis
+
+Which part of a PEM water electrolysis cell ages, and how early can we tell? Analysis of the open Leibniz University Hannover single-cell dataset (about 21,700 h).
+
+## Set up
+
+1. `python -m venv .venv`, then activate it (Windows: `.venv\Scripts\activate`; Mac/Linux: `source .venv/bin/activate`).
+2. `pip install -r requirements.txt`
+3. Copy the electrochemical data file (.csv.gz) into `data/raw/`, and unzip the analytical dataset into `data/raw/analytical/`.
+4. `python -m pytest`
+
+Working rules, data facts and the step plan: `CLAUDE.md`. Progress and decisions: `DECISIONS.md`.

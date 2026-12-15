@@ -1,0 +1,105 @@
+# PEMWE thesis: instructions for Claude Code
+
+Read this file and DECISIONS.md at the start of every session.
+
+## Who and what
+
+- Vadi (Vadiraj Ramasesh), M.Sc. Hydrogen Technology, TH Rosenheim (Campus Burghausen). Supervisor: Prof. Dr. D. Kriechbaumer.
+- Thesis question: What does a short test miss, and does anything in the early data hint at the trouble that comes later?
+- Goal: code that splits the cell voltage into resistance and catalyst parts, removes the small part that recovers after start-stop, forecasts each part from early data (1,000, 2,000 and 5,000 h), measures what a short test misses, and warns early which part is likely ageing.
+- The full plan, with a status per step, is in Vadi's "PEMWE Thesis Notebook" (Project plan tab). The step list below is a copy.
+
+## How to work with Vadi (his rules, follow them exactly)
+
+1. Before any code: restate the goal and a short step plan, then wait for his OK.
+2. Build in small steps that each run on their own. Actually run and test each one. Show the real command and its real output.
+3. Keep DECISIONS.md up to date (goal, decisions, status, next step). Commit to git after each working step.
+4. Rate your confidence (high / medium / low) on every non-trivial point.
+5. Change only what the current step needs. No silent refactors: list suggestions and ask.
+6. Never change the goal or requirements on your own. If you disagree, say so once, with the reason and an alternative, then follow his decision.
+7. Stop only if a test fails and you can't fix it, a decision is his to make, or an action can't be undone. After two failed fix attempts, stop and report.
+8. Never invent functions, libraries, file paths or results.
+9. Never hand over a partial or stubbed version as if it were complete. Mark every placeholder with TODO and tell him.
+10. End every step with: what was done, test result, confidence, next step.
+11. After each step, explain the new code line by line, from scratch: what each symbol, import, function call and indentation means. Plain, simple English, short, in order, no new terms without explaining them.
+
+## The data
+
+- Source: open dataset from Leibniz University Hannover (Institute of Electric Power Systems, IfES), on Zenodo. One PEM water electrolysis cell run for about 21,700 h.
+- Cell: 4 cm², Nafion N115, Ir-black anode (2 mg/cm²), Pt cathode (1 mg/cm²), Ti-fibre PTL with 60 nm Pt coating, water at 80 °C, ambient pressure, BioLogic BCS-815 power supply.
+- Files are NOT in git (too big). Vadi copies them in:
+  - the electrochemical data file (CSV, gzip-compressed, about 10.15 million rows) into `data/raw/`
+  - the analytical dataset zip, unzipped into `data/raw/analytical/`
+  - the two documentation PDFs into `docs/` (optional, for reference)
+- Columns, in file order, as named in the exploration scripts: `t` time (h), `i` current, `V` voltage (V), `f` frequency (Hz), `ReZ`, `ImZ` (the file stores −Im(Z)), `T` temperature (°C), `tech` technique no., `loop`, `cyc` cycle no., `step` step no.
+  - TODO (step 1): confirm units against the documentation. In exploration, `i` matched the set current densities directly (0.01 ... 3.0), so it looks like A/cm²; `ReZ` looked like Ω for the whole 4 cm² cell (× 4 cm² gives Ω·cm²).
+- The temperature column is the cell block temperature, not the exact reaction temperature (documentation, "Limitation and Additional Information").
+- Zero means "not recorded" in many cells (for example EIS columns during constant-current holds).
+
+### Test routine
+
+- Technique 1: conditioning, once.
+- Then a loop of about 50 h, repeated (loops 0 to 409):
+  - Technique 2, stress: 20 × [60 min at 2 V, then EIS].
+  - Technique 3, check-up after stress: 3 polarization curves (cycles 0, 1, 2). Each curve = 30 current steps from 0.01 to 3 A/cm², each held 30 s, with a galvanostatic EIS after each step.
+  - Technique 4, start-stop: 20 × [30 min open circuit, 30 min at 2 V, EIS].
+  - Technique 5, check-up after start-stop: same as technique 3.
+- In check-ups, even step numbers are the constant-current holds (`f == 0`); odd step numbers are the EIS. Set current = `I_SET[step // 2]` (see `src/pemwe/config.py`).
+- EIS runs from about 10 kHz to about 100 Hz, except at the 3 A/cm² step of techniques 3 and 5 (down to about 1 Hz).
+- There are often waiting times before EIS steps, during which the last point is held; this can shift check-up voltages, mainly at low current.
+
+### Time windows and events
+
+- Clean window for scoring: 0 to 13,600 h.
+- After that: analytical measurements on other benches (13,608 h for 117 h; 16,654 h; 19,048 h; 19,511 h; 19,856 h), bench transfers (13,845 h; 15,128 h; 16,972 h), heater failures and assumed pump ageing from 14,102 h (1,006 h), power failures and maintenance.
+- Inside the clean window there are smaller documented events (documentation Table 3): power maintenance 2,344 h; pump error 5,609 h; water supply fail 5,704 h; PC failures 7,009 h (20 h), 11,891 h, 13,145 h (35 h); potentiostat failure 9,764 h. Step 4 flags them all.
+- Chemistry (analytical) data exist only at the start and from about 13,600 h on. Use for cross-checks only, never as model input.
+
+## Numbers already checked by hand (use them as test targets)
+
+- 3 A/cm², technique 3, cycle 2: loop 0 (about 26 h) 1.9243 V, HFR 122.7 mΩ·cm²; loop 1 (about 76 h) 1.9194 V, HFR 120.3 mΩ·cm².
+- Voltage reading = mean of the last 10 s of each 30 s hold. HFR = first point where −Im(Z) crosses zero going from high to low frequency, linearly interpolated, × 4 cm².
+- Voltage split at about 75 h, 3 A/cm²: 1.919 = 1.180 (fixed) + 0.361 (resistance) + 0.361 (catalyst) + 0.018 V (bubbles and rest). At 13,462 h: 2.000 = 1.180 + 0.391 + 0.414 + 0.015 V.
+- HFR fell from 122.7 to about 115 mΩ·cm² by about 1,500 h, stayed flat to about 4,500 h, then rose to about 130.6 by 13,751 h.
+- Recovery check (15 Dec 2026): technique 5 minus technique 3, same loop and cycle, 3 A/cm², t < 13,600 h: median −2.9 mV, lower in 247 of 258 loops; resistance part about −0.8 mV; median temperature difference 0.04 K.
+- Noise: standard deviation about 1.8 mV.
+- Curves available (technique 3, cycle 2) before 1,000 / 2,000 / 5,000 / 13,600 h: 19 / 39 / 96 / 261.
+
+## Steps (status lives in DECISIONS.md)
+
+| # | Step | Test that proves it works |
+| --- | --- | --- |
+| 0 | Set up the project: folders, decisions log, git | A first test runs |
+| 1 | Load the raw data file | 10,152,317 rows; loops 0 to 409; 0 to 21,689 h |
+| 2 | Pick one reading per check-up step: voltage, resistance, temperature | Early values match the numbers above |
+| 3 | Split the voltage: fixed, resistance, catalyst, bubbles | 75 h and 13,462 h splits match |
+| 4 | Mark the clean window (0 to 13,600 h), flag the documented events, check the effect of temperature | Row counts per window match |
+| 5 | Recovery: measure what comes back after start-stop, remove it before forecasting | Reproduces the recovery check above |
+| 6 | STOP POINT: write the test rules (cut-offs, models, scoring, alarm rule); Vadi approves before any forecast | Vadi approves them |
+| 7 | Baseline forecast: a trend line on the total voltage | No-peeking test passes; errors scored |
+| 8 | Forecast each part from 1,000, 2,000 and 5,000 h, with an error band | No-peeking test passes; errors scored |
+| 9 | Alarm: catch when a part's trend changes, name the part most likely ageing, update the forecast | Detection delay and false alarms, for resistance and for total voltage |
+| 10 | When the alarm fires, suggest a follow-up check (platinum → coating, iridium → catalyst, fluoride or hydrogen leakage → membrane) | Rule from published physics, labelled as not proven by this data |
+| 11 | Look-ahead warning from the cell's own forecast (not a fixed timetable) | Later data hidden; warning checked against what happened |
+| 12 | Repeat on everyday running data only | Scores compared: cheap vs expensive data |
+| 13 | Remaining life and cost: hours to a voltage limit, kWh per kg, best time to replace the stack | Numbers tie to the voltage results |
+| 14 | Chemistry cross-check: start vs 13,600 h and later | Each chemistry signal compared with the electrical story |
+| 15 | Second dataset, same method, kept separate | Scores reported per dataset, never pooled |
+
+## Hard limits
+
+- No neural networks.
+- No fit may use data after its cut-off. A test must prove it.
+- Chemistry data: cross-check only.
+- Never mix datasets.
+- Scoring only up to 13,600 h.
+
+## Folder layout
+
+- `src/pemwe/` the code. `tests/` pytest tests. `data/raw/` input files (not in git). `data/processed/` outputs (not in git).
+- `exploration/` scripts from the first look at the data, made in a chat before this project. They are untested and for reference only (column names, how the HFR was read). Do not import from them; rebuild each piece properly in its step.
+
+## Commands
+
+- Set up once: `python -m venv .venv`, activate it, then `pip install -r requirements.txt`.
+- Run the tests: `python -m pytest`
