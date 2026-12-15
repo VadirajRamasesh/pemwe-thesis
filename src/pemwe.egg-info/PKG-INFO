@@ -1,0 +1,5 @@
+Metadata-Version: 2.4
+Name: pemwe
+Version: 0.0.1
+Summary: PEM water electrolysis degradation analysis (Master's thesis)
+Requires-Python: >=3.10

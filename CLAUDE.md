@@ -31,9 +31,8 @@ Read this file and DECISIONS.md at the start of every session.
   - the electrochemical data file (CSV, gzip-compressed, about 10.15 million rows) into `data/raw/`
   - the analytical dataset zip, unzipped into `data/raw/analytical/`
   - the two documentation PDFs into `docs/` (optional, for reference)
-- Columns, in file order, as named in the exploration scripts: `t` time (h), `i` current, `V` voltage (V), `f` frequency (Hz), `ReZ`, `ImZ` (the file stores −Im(Z)), `T` temperature (°C), `tech` technique no., `loop`, `cyc` cycle no., `step` step no.
-  - TODO (step 1): confirm units against the documentation. In exploration, `i` matched the set current densities directly (0.01 ... 3.0), so it looks like A/cm²; `ReZ` looked like Ω for the whole 4 cm² cell (× 4 cm² gives Ω·cm²).
-- The temperature column is the cell block temperature, not the exact reaction temperature (documentation, "Limitation and Additional Information").
+- Columns, in file order, and their short names in the code (see `src/pemwe/load.py`): `time/h` → `t` (h); `i/(A/cm2)` → `i` (current density, A/cm²); `voltage/V` → `V` (V); `freq/Hz` → `f` (Hz, 0 when no EIS); `Re(Z)/Ohm` → `ReZ` (Ω, whole 4 cm² cell; × 4 cm² gives Ω·cm²); `-Im(Z)/Ohm` → `neg_ImZ` (minus the imaginary part, Ω); `temperature/C` → `T` (°C); `Technique no.` → `tech`; `Technique Loops` → `loop`; `Cycle no. within technique` → `cyc`; `Step no. within cycle` → `step`. Units confirmed against the documentation (Table 2) in step 1.
+- The temperature column is the cell block temperature, not the exact reaction temperature (Pt100 sensor in the anode cell block; the documentation says it contains occasional errors and irregularities).
 - Zero means "not recorded" in many cells (for example EIS columns during constant-current holds).
 
 ### Test routine
@@ -97,9 +96,11 @@ Read this file and DECISIONS.md at the start of every session.
 ## Folder layout
 
 - `src/pemwe/` the code. `tests/` pytest tests. `data/raw/` input files (not in git). `data/processed/` outputs (not in git).
+- Note: in exploration the −Im(Z) column was called `ImZ`; in the project it is `neg_ImZ`.
 - `exploration/` scripts from the first look at the data, made in a chat before this project. They are untested and for reference only (column names, how the HFR was read). Do not import from them; rebuild each piece properly in its step.
 
 ## Commands
 
-- Set up once: `python -m venv .venv`, activate it, then `pip install -r requirements.txt`.
-- Run the tests: `python -m pytest`
+- Set up once: `python -m venv .venv`, activate it, then `pip install -r requirements.txt` and `pip install -e .`
+- Step 1, build the full table: `python -m pemwe.load` (about 15 s; writes `data/processed/ec.parquet`)
+- Run the tests: `python -m pytest` (the full-data tests are skipped until step 1 has been run)

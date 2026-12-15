@@ -21,3 +21,6 @@ I_SET = [
 
 # Forecasts are only scored against data up to this time (h); later data is disturbed by bench changes.
 T_CLEAN_MAX_H = 13_600
+
+# Output of step 1: the whole raw file as a typed table (Parquet format, fast to reload).
+EC_PARQUET = PROCESSED_DIR / "ec.parquet"
