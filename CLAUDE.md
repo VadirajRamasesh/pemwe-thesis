@@ -51,7 +51,7 @@ Read this file and DECISIONS.md at the start of every session.
 
 - Clean window for scoring: 0 to 13,600 h.
 - After that: analytical measurements on other benches (13,608 h for 117 h; 16,654 h; 19,048 h; 19,511 h; 19,856 h), bench transfers (13,845 h; 15,128 h; 16,972 h), heater failures and assumed pump ageing from 14,102 h (1,006 h), power failures and maintenance.
-- Inside the clean window there are smaller documented events (documentation Table 3): power maintenance 2,344 h; pump error 5,609 h; water supply fail 5,704 h; PC failures 7,009 h (20 h), 11,891 h, 13,145 h (35 h); potentiostat failure 9,764 h. Step 4 flags them all.
+- Inside the clean window there are smaller documented events (documentation Table 3): power maintenance 2,344 h; scheduled data extractions 5,057 h, 7,742 h, 12,115 h; pump error 5,609 h; water supply fail 5,704 h; PC failures 7,009 h (20 h), 11,891 h, 13,145 h (35 h); potentiostat failure 9,764 h. Step 4 flags them all.
 - Chemistry (analytical) data exist only at the start and from about 13,600 h on. Use for cross-checks only, never as model input.
 
 ## Numbers already checked by hand (use them as test targets)
@@ -95,6 +95,8 @@ Read this file and DECISIONS.md at the start of every session.
 
 ## Folder layout
 
+- `notes/` handover notes. Read `notes/handover_2026-12-16.md` before step 2.
+- `data/raw_parts/` the raw data file in five pieces (GitHub refuses files over 100 MB); `python -m pemwe.get_data` rebuilds it.
 - `src/pemwe/` the code. `tests/` pytest tests. `data/raw/` input files (not in git). `data/processed/` outputs (not in git).
 - Note: in exploration the −Im(Z) column was called `ImZ`; in the project it is `neg_ImZ`.
 - `exploration/` scripts from the first look at the data, made in a chat before this project. They are untested and for reference only (column names, how the HFR was read). Do not import from them; rebuild each piece properly in its step.
@@ -102,5 +104,6 @@ Read this file and DECISIONS.md at the start of every session.
 ## Commands
 
 - Set up once: `python -m venv .venv`, activate it, then `pip install -r requirements.txt` and `pip install -e .`
+- After a fresh clone, rebuild the raw data file from its pieces: `python -m pemwe.get_data` (joins `data/raw_parts/` into `data/raw/`, checks the fingerprint)
 - Step 1, build the full table: `python -m pemwe.load` (about 15 s; writes `data/processed/ec.parquet`)
 - Run the tests: `python -m pytest` (the full-data tests are skipped until step 1 has been run)

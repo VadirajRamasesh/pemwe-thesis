@@ -6,7 +6,7 @@ Which part of a PEM water electrolysis cell ages, and how early can we tell? Ana
 
 1. `python -m venv .venv`, then activate it (Windows: `.venv\Scripts\activate`; Mac/Linux: `source .venv/bin/activate`).
 2. `pip install -r requirements.txt`, then `pip install -e .`
-3. Copy the electrochemical data file (.csv.gz) into `data/raw/`, and unzip the analytical dataset into `data/raw/analytical/`.
+3. `python -m pemwe.get_data` (rebuilds the raw data file from `data/raw_parts/`). The analytical dataset is not in the repository yet.
 4. `python -m pemwe.load` (step 1: builds the full data table)
 5. `python -m pytest`
 
