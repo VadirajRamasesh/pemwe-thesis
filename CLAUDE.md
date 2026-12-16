@@ -27,10 +27,8 @@ Read this file and DECISIONS.md at the start of every session.
 
 - Source: open dataset from Leibniz University Hannover (Institute of Electric Power Systems, IfES), on Zenodo. One PEM water electrolysis cell run for about 21,700 h.
 - Cell: 4 cm², Nafion N115, Ir-black anode (2 mg/cm²), Pt cathode (1 mg/cm²), Ti-fibre PTL with 60 nm Pt coating, water at 80 °C, ambient pressure, BioLogic BCS-815 power supply.
-- Files are NOT in git (too big). Vadi copies them in:
-  - the electrochemical data file (CSV, gzip-compressed, about 10.15 million rows) into `data/raw/`
-  - the analytical dataset zip, unzipped into `data/raw/analytical/`
-  - the two documentation PDFs into `docs/` (optional, for reference)
+- The electrochemical data file (CSV, gzip-compressed, about 10.15 million rows, 207 MB) is in git as five pieces in `data/raw_parts/`. After cloning, `python -m pemwe.get_data` rebuilds it in `data/raw/` (not in git).
+- Not in git yet: the analytical dataset (zip; unzip into `data/raw/analytical/` when step 14 needs it) and the two documentation PDFs (optional, `docs/`).
 - Columns, in file order, and their short names in the code (see `src/pemwe/load.py`): `time/h` → `t` (h); `i/(A/cm2)` → `i` (current density, A/cm²); `voltage/V` → `V` (V); `freq/Hz` → `f` (Hz, 0 when no EIS); `Re(Z)/Ohm` → `ReZ` (Ω, whole 4 cm² cell; × 4 cm² gives Ω·cm²); `-Im(Z)/Ohm` → `neg_ImZ` (minus the imaginary part, Ω); `temperature/C` → `T` (°C); `Technique no.` → `tech`; `Technique Loops` → `loop`; `Cycle no. within technique` → `cyc`; `Step no. within cycle` → `step`. Units confirmed against the documentation (Table 2) in step 1.
 - The temperature column is the cell block temperature, not the exact reaction temperature (Pt100 sensor in the anode cell block; the documentation says it contains occasional errors and irregularities).
 - Zero means "not recorded" in many cells (for example EIS columns during constant-current holds).
