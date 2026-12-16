@@ -24,3 +24,10 @@ T_CLEAN_MAX_H = 13_600
 
 # Output of step 1: the whole raw file as a typed table (Parquet format, fast to reload).
 EC_PARQUET = PROCESSED_DIR / "ec.parquet"
+
+# Step 2: a normal check-up hold is 30 rows, 1 s apart (30 s). Its reading is the mean of the last 10 rows (10 s).
+HOLD_ROWS = 30
+HOLD_TAIL_ROWS = 10
+
+# Output of step 2: one reading per check-up step (voltage, current, temperature, HFR).
+CHECKUP_PARQUET = PROCESSED_DIR / "checkup.parquet"

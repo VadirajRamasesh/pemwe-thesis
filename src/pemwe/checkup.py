@@ -1,0 +1,119 @@
+"""Step 2: pick one reading per check-up step: voltage, current, temperature and HFR.
+
+Run it with:  python -m pemwe.checkup
+It reads data/processed/ec.parquet (step 1), writes data/processed/checkup.parquet and prints a short summary.
+
+Rules:
+- Holds (even steps, f == 0): time, current and voltage = mean of the last 10 rows (10 s); temperature = median.
+- EIS (odd steps, f > 0): HFR = first point where -Im(Z) crosses zero going from high to low frequency,
+  linearly interpolated, x 4 cm². The EIS at step s belongs to the hold at step s - 1.
+- If one label (tech, loop, cyc, step) holds more than one run (restarts, relabelled runs), the longest piece is
+  used. The other pieces are kept out of the reading but counted in the flag columns.
+"""
+import numpy as np
+import pandas as pd
+
+from pemwe import config
+
+CHECKUP_TECHS = [3, 5]                  # technique 3: check-up after stress; 5: check-up after start-stop
+KEYS = ["tech", "loop", "cyc", "step"]  # together these name one step of one curve: a "label"
+PIECE_GAP_S = 1.5                       # rows of one hold are 1 s apart; a bigger gap starts a new piece
+
+
+def load_checkups(path=config.EC_PARQUET) -> pd.DataFrame:
+    """Read the check-up rows of the step-1 table; measured values as float64 for computing."""
+    df = pd.read_parquet(path, filters=[("tech", "in", CHECKUP_TECHS)])
+    return df.astype({c: "float64" for c in ["i", "V", "f", "ReZ", "neg_ImZ", "T"]})
+
+
+def pick_longest(df: pd.DataFrame, part: str, size_name: str) -> pd.DataFrame:
+    """Keep only the longest piece of each label (the later one on a tie); add its row count as size_name."""
+    sizes = df.groupby(KEYS + [part]).size().rename(size_name).reset_index()
+    best = sizes.sort_values(KEYS + [size_name, part]).groupby(KEYS).tail(1)
+    return df.merge(best, on=KEYS + [part]).sort_values(KEYS + ["t"])
+
+
+def hold_readings(df: pd.DataFrame) -> pd.DataFrame:
+    """One row per hold: means of the last 10 rows of its longest piece, plus flag columns."""
+    hold = df[df["step"] % 2 == 0].copy()
+    hold["new_piece"] = hold.groupby(KEYS)["t"].diff() * 3600 > PIECE_GAP_S
+    hold["piece"] = hold.groupby(KEYS)["new_piece"].cumsum()
+    used = pick_longest(hold, "piece", "n_piece_rows")
+    tail = used[used.groupby(KEYS).cumcount(ascending=False) < config.HOLD_TAIL_ROWS]
+    out = tail.groupby(KEYS).agg(
+        t=("t", "mean"),
+        i=("i", "mean"),
+        V=("V", "mean"),
+        T=("T", "median"),
+        n_tail=("t", "size"),
+        t_first=("t", "min"),
+        t_last=("t", "max"),
+    )
+    out["tail_s"] = (out["t_last"] - out["t_first"]) * 3600
+    counts = hold.groupby(KEYS).agg(n_hold_rows=("t", "size"), n_hold_pieces=("piece", "nunique"))
+    out = out.join(counts).drop(columns=["t_first", "t_last"]).reset_index()
+    out["odd_hold"] = out["n_hold_rows"] != config.HOLD_ROWS
+    return out
+
+
+def hfr_readings(df: pd.DataFrame) -> pd.DataFrame:
+    """One row per EIS: HFR in mOhm·cm² at the first -Im(Z) zero crossing of its longest sweep.
+
+    The step number is moved back by one, so each EIS lines up with the hold it follows.
+    """
+    eis = df[(df["step"] % 2 == 1) & (df["f"] > 0)].copy()
+    eis["new_sweep"] = eis.groupby(KEYS)["f"].diff() > 0
+    eis["sweep"] = eis.groupby(KEYS)["new_sweep"].cumsum()
+    sw = pick_longest(eis, "sweep", "n_eis_points")
+    g = sw.groupby(KEYS)
+    sw["pos"] = g.cumcount()
+    sw["prev_f"], sw["prev_re"], sw["prev_im"] = g["f"].shift(), g["ReZ"].shift(), g["neg_ImZ"].shift()
+    first = sw[sw["neg_ImZ"] >= 0].groupby(KEYS).head(1).set_index(KEYS)
+    first = first[first["pos"] > 0]
+    w = -first["prev_im"] / (first["neg_ImZ"] - first["prev_im"])
+    hfr_ohm = first["prev_re"] + w * (first["ReZ"] - first["prev_re"])
+    out = sw.groupby(KEYS).agg(n_eis_points=("n_eis_points", "first"))
+    out["n_eis_sweeps"] = eis.groupby(KEYS)["sweep"].nunique()
+    out["HFR"] = hfr_ohm * config.CELL_AREA_CM2 * 1000
+    out["f_cross"] = first["prev_f"] + w * (first["f"] - first["prev_f"])
+    out = out.reset_index()
+    out["step"] = out["step"] - 1
+    return out
+
+
+def join_readings(holds: pd.DataFrame, hfr: pd.DataFrame) -> pd.DataFrame:
+    """Put each hold and its EIS on one row, and add the set current density i_set (A/cm²)."""
+    out = holds.merge(hfr, on=KEYS, how="left")
+    out.insert(4, "i_set", np.asarray(config.I_SET)[out["step"] // 2])
+    return out.reset_index(drop=True)
+
+
+def main() -> None:
+    print(f"Reading {config.EC_PARQUET.name} ...")
+    df = load_checkups()
+    holds, hfr = hold_readings(df), hfr_readings(df)
+    out = join_readings(holds, hfr)
+    out.to_parquet(config.CHECKUP_PARQUET, index=False)
+
+    no_hold = hfr.merge(holds[KEYS], on=KEYS, how="left", indicator=True).query("_merge == 'left_only'")
+    no_hfr = out["HFR"].isna()
+    clean = out["t"] < config.T_CLEAN_MAX_H
+    print(f"Readings: {len(out):,} from {out.groupby(['tech', 'loop', 'cyc']).ngroups:,} curves")
+    print(f"Odd-length holds: {int(out['odd_hold'].sum())}")
+    print(
+        f"Readings without HFR: {int(no_hfr.sum())} "
+        f"({int((no_hfr & clean).sum())} before {config.T_CLEAN_MAX_H:,} h, "
+        f"{int((no_hfr & (out['i_set'] == 0.01)).sum())} at 0.01 A/cm2, "
+        f"{int((no_hfr & clean & (out['i_set'] == 3.0)).sum())} at 3 A/cm2 before {config.T_CLEAN_MAX_H:,} h)"
+    )
+    print(f"EIS without a hold: {len(no_hold)}")
+    if len(no_hold):
+        print(no_hold[KEYS].to_string(index=False))
+    early = out[(out["tech"] == 3) & (out["cyc"] == 2) & (out["i_set"] == 3.0) & (out["loop"] <= 1)]
+    print("3 A/cm2, technique 3, cycle 2:")
+    print(early[["loop", "t", "V", "HFR", "T"]].round(4).to_string(index=False))
+    print(f"Saved: {config.CHECKUP_PARQUET}")
+
+
+if __name__ == "__main__":
+    main()
