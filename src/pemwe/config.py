@@ -31,3 +31,11 @@ HOLD_TAIL_ROWS = 10
 
 # Output of step 2: one reading per check-up step (voltage, current, temperature, HFR).
 CHECKUP_PARQUET = PROCESSED_DIR / "checkup.parquet"
+
+# Step 3: the fixed (reversible) voltage in V, kept constant. Its temperature effect is handled in step 4.
+E_REV_V = 1.18
+# Step 3: the Tafel line is fitted to the check-up steps with set current up to this value (A/cm²): the 10 lowest.
+TAFEL_I_SET_MAX = 0.1
+
+# Output of step 3: one voltage split per check-up curve.
+SPLIT_PARQUET = PROCESSED_DIR / "split.parquet"

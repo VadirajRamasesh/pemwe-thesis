@@ -21,6 +21,10 @@ Code that splits the cell voltage into resistance and catalyst parts, removes th
 | 2026-12-16 | The loop 97 interruption at 5,058.6 h is documented (scheduled data extraction, 5,057 h). |
 | 2026-12-16 | Step 4 adds a wait_s column (wait before each EIS). |
 | 2026-12-16 | Step 3 reference split as in notes/handover_2026-12-16.md (Vadi's answer 4). The step 3 plan must propose a rule for curves with a missing HFR at the low steps. |
+| 2026-12-16 | Work is committed straight to main and pushed once the tests pass. |
+| 2026-12-16 | Step 3 rules: one split per check-up curve (techniques 3 and 5, cycles 0 to 2), each from its own curve's readings only. Fixed = E_rev = 1.18 V, constant, so the reference targets reproduce. Catalyst voltage at the 10 lowest steps (0.01 to 0.1 A/cm²) = V − i × HFR − 1.18 (measured i); least-squares line against log10(i) gives the Tafel slope; catalyst part = that line at the 3 A/cm² step; resistance part = i × HFR at 3 A/cm²; bubbles and rest = what is left. |
+| 2026-12-16 | Step 3: a missing HFR at a low step is filled with the HFR of the nearest low step of the same curve (on a tie, the higher current); counted in n_hfr_filled. No split if a low hold, the 3 A/cm² hold or its HFR is missing. |
+| 2026-12-16 | Temperature is not near-constant (correction by Vadi, checked): at 3 A/cm², technique 3, cycle 2, before 13,600 h, the cell block runs from 69.4 to 80.6 °C (5th to 95th percentile), and 10 curves are at 23.7 to 31.3 °C. Step 3 stores T with each split; step 4 handles the temperature effect (E_rev changes by about −0.85 mV/K) and flags the cold curves. |
 | Earlier | Scoring only up to 13,600 h. Cut-offs at 1,000, 2,000 and 5,000 h. No neural networks. Chemistry for cross-checks only. Datasets never mixed. Test rules fixed before any forecast (step 6). |
 
 ## Open
@@ -34,7 +38,8 @@ Code that splits the cell voltage into resistance and catalyst parts, removes th
 | 0 Set up the project | Done |
 | 1 Load the raw data file | Done: 10,152,317 rows, loops 0 to 409, 0.003 to 21,689.035 h, techniques 1 to 5 |
 | 2 Pick one reading per check-up step | Done (rebuilt from the handover): 71,959 readings from 2,402 curves; loop 0 1.9243 V, 122.70 mΩ·cm²; loop 1 1.9194 V, 120.26 mΩ·cm²; 28 tests pass |
-| 3 to 15 | Not started |
+| 3 Split the voltage | Done: 2,397 of 2,402 curves split (1,561 before 13,600 h). Loop 1: 1.9194 = 1.18 + 0.3607 + 0.3609 + 0.0178 V, Tafel 49.2 mV/dec. Loop 260: 2.0002 = 1.18 + 0.3912 + 0.4138 + 0.0152 V, Tafel 59.4 mV/dec. 39 tests pass |
+| 4 to 15 | Not started |
 
 ## Data notes (step 2)
 
@@ -45,6 +50,13 @@ Code that splits the cell voltage into resistance and catalyst parts, removes th
 - One EIS has no hold: technique 3, loop 229, cycle 0, step 41 (that curve only holds steps 42 to 58).
 - Rows with f = 0 inside EIS steps hold Re(Z) = 0 and −Im(Z) = −0.0; they are dropped before the HFR is read.
 
+## Data notes (step 3)
+
+- 5 curves have no split: technique 3, loop 45, cycle 2 (one stray reading from the 2,344 h restart); technique 3, loop 229, cycle 0 (only steps 42 to 58); and 3 interrupted curves after 13,600 h (technique 3, loop 330, cycle 1; technique 5, loop 264, cycle 1; technique 5, loop 325, cycle 0), all missing the 3 A/cm² hold.
+- 64 curves have one filled low-step HFR (23 before 13,600 h); 2 curves after 13,600 h have two.
+- Tafel fit quality (R²): median 0.9988, 1st percentile 0.9918, lowest 0.872 (technique 5, loop 98, cycle 0, 5,133 h, shortly after the 5,057 h data extraction restart).
+- Cold curves at 3 A/cm², technique 3, cycle 2: loops 158 to 162 (8,232 to 8,438 h, 23.7 to 28.2 °C) and loops 184 to 188 (9,550 to 9,759 h, 29.5 to 31.3 °C; ends just before the 9,764 h potentiostat failure). Real or sensor error: to check in step 4.
+
 ## Next step
 
-Propose step 3, the voltage split (plan first, wait for Vadi's OK). Test: reproduce the 75 h and 13,462 h splits.
+Propose step 4 (plan first, wait for Vadi's OK): mark the clean window, flag the documented events and the cold curves, handle the temperature effect, add the wait_s column. Then part 3 of the step 2 line-by-line explanation and the step 3 explanation.
