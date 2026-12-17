@@ -21,6 +21,10 @@ def test_match_events():
     assert (ev.loc[300, "start"], ev.loc[300, "end"]) == (300.0, 305.0)  # no gap: documented time + duration
     assert np.isnan(ev.loc[300, "gap_start"])
     assert ev.loc[101, "label"] == "a (101 h)"
+    assert ev["interval_from"].tolist() == ["data gap", "data gap", "documented"]
+    # an interval seen in the raw data is used when there is no gap
+    ev = flags.match_events([(300, 5, "c")], gaps, {300: (300.3, 301.6)}).iloc[0]
+    assert (ev["start"], ev["end"], ev["interval_from"]) == (300.3, 301.6, "raw data")
 
 
 def test_flag_curves():
@@ -37,7 +41,7 @@ def test_flag_curves():
 
 
 def test_in_cold_spell_edges():
-    t = [8_039.205, 8_039.206, 8_463.0, 8_463.01, 8_786.2, 9_759.2, 9_759.21, 7_400.0]
+    t = [8_039.205, 8_039.206, 8_474.9, 8_474.91, 8_786.2, 9_761.4, 9_761.41, 7_400.0]
     assert flags.in_cold_spell(t).tolist() == [False, True, True, False, True, True, False, False]
 
 
@@ -45,7 +49,7 @@ def test_flag_temperature():
     curves = pd.DataFrame({"tech": [3, 3, 5], "loop": [1, 2, 2], "cyc": [2, 2, 0]})
     readings = pd.DataFrame({
         "tech": [3, 3, 3, 5], "loop": [1, 2, 2, 2], "cyc": [2, 2, 2, 0],
-        "t": [7_400.0, 8_462.9, 8_470.0, 8_470.0],  # the second curve has one reading inside spell 1
+        "t": [7_400.0, 8_474.8, 8_480.0, 8_480.0],  # the second curve has one reading inside spell 1
     })
     out = flags.flag_temperature(curves, readings)
     assert out["T_unreliable"].tolist() == [False, True, False]
@@ -108,6 +112,29 @@ def test_full_spell_1_starts_at_the_raw_drop(full):
     inside = raw[raw["t"] >= start].head(60)  # the first minutes of the spell
     assert before["T"] > 80 and before["t"] > start - 0.002  # the last normal row is seconds before
     assert (inside["T"] < 70).all()
+
+
+@needs_full
+def test_full_spells_1_and_3_end_at_the_raw_recovery(full):
+    raw = pd.read_parquet(config.EC_PARQUET, columns=["t", "T"])
+    for _, end in (config.COLD_SPELLS_H[0], config.COLD_SPELLS_H[2]):
+        last_cold = raw.loc[(raw["t"] <= end) & (raw["T"] < 50), "t"].max()
+        after = raw[(raw["t"] > end) & (raw["t"] <= end + 3)]
+        assert end - 0.1 < last_cold <= end  # the end is the last raw row below 50 °C, rounded outward
+        assert (after["T"] >= 50).all() and len(after) > 100
+
+
+@needs_full
+def test_full_pump_error_dip_is_its_event(full):
+    raw = pd.read_parquet(config.EC_PARQUET, columns=["t", "T"])
+    ev = full["events"].set_index("documented_h").loc[5_609]
+    assert ev["interval_from"] == "raw data"
+    near = raw[(raw["t"] > 5_600) & (raw["t"] < 5_620)]
+    cold = near[near["T"] < 79]
+    inside = (cold["t"] >= ev["start"]) & (cold["t"] <= ev["end"])
+    assert inside.sum() > 400 and cold.loc[inside, "T"].min() < 35  # the dip, down to about 31 °C
+    # Outside it the block only dips to about 70 °C, as elsewhere in normal running.
+    assert cold.loc[~inside, "T"].min() > 69
 
 
 @needs_full

@@ -6,7 +6,8 @@ data/processed/curves.parquet (one row per check-up curve: the split plus flags)
 
 - clean = available_at < 13,600 h (every cut-off is applied to available_at, never to t).
 - Each documented event is matched to the longest gap in the raw data (no rows for more than 0.5 h) that starts
-  within 30 h of its documented time. Its interval is that gap; without a gap, [documented time, + duration].
+  within 30 h of its documented time. Its interval is that gap; without a gap, the interval seen in the raw data
+  (config.EVENT_RAW_INTERVALS_H: the pump error's temperature dip), else [documented time, + duration].
 - event_overlap: the curve's span (its first raw row to its available_at) reaches into an event interval.
 - first_after_event: the first technique 3 curve and the first technique 5 curve that start after an event ends.
 - event: the events behind these flags.
@@ -31,21 +32,29 @@ def data_gaps(t) -> pd.DataFrame:
     return pd.DataFrame({"gap_start": t[k], "gap_end": t[k + 1]})
 
 
-def match_events(events, gaps: pd.DataFrame) -> pd.DataFrame:
-    """One row per documented event, with its matched gap (if any) and the interval used for the flags."""
+def match_events(events, gaps: pd.DataFrame, raw_intervals=None) -> pd.DataFrame:
+    """One row per documented event, with its matched gap (if any) and the interval used for the flags.
+
+    raw_intervals: {documented time: (start, end)} for events with no gap that show in the raw data.
+    interval_from says where the interval comes from: "data gap", "raw data" or "documented".
+    """
+    raw_intervals = raw_intervals or {}
     rows = []
     for time_h, duration_h, what in events:
         near = gaps[(gaps["gap_start"] - time_h).abs() <= MATCH_WITHIN_H]
+        gap_start = gap_end = np.nan
         if len(near):
             g = near.loc[(near["gap_end"] - near["gap_start"]).idxmax()]
             gap_start, gap_end = g["gap_start"], g["gap_end"]
-            start, end = gap_start, gap_end
+            start, end, source = gap_start, gap_end, "data gap"
+        elif time_h in raw_intervals:
+            (start, end), source = raw_intervals[time_h], "raw data"
         else:
-            gap_start = gap_end = np.nan
-            start, end = float(time_h), float(time_h + (duration_h or 0))
+            start, end, source = float(time_h), float(time_h + (duration_h or 0)), "documented"
         rows.append({
             "label": f"{what} ({time_h:,} h)", "documented_h": time_h, "duration_h": duration_h,
-            "gap_start": gap_start, "gap_end": gap_end, "start": start, "end": end,
+            "gap_start": gap_start, "gap_end": gap_end, "start": float(start), "end": float(end),
+            "interval_from": source,
         })
     return pd.DataFrame(rows)
 
@@ -110,7 +119,7 @@ def main() -> None:
     splits = pd.read_parquet(config.SPLIT_PARQUET)
     t_start = checkup.load_checkups().groupby(CURVE)["t"].min().rename("t_start")
 
-    events = match_events(config.EVENTS, data_gaps(raw_t))
+    events = match_events(config.EVENTS, data_gaps(raw_t), config.EVENT_RAW_INTERVALS_H)
     curves = splits.join(t_start, on=CURVE)
     curves.insert(curves.columns.get_loc("cyc") + 1, "t_start", curves.pop("t_start"))
     curves.insert(curves.columns.get_loc("available_at") + 1, "clean", curves["available_at"] < config.T_CLEAN_MAX_H)
@@ -119,11 +128,11 @@ def main() -> None:
     curves.to_parquet(config.CURVES_PARQUET, index=False)
     events.to_parquet(config.EVENTS_PARQUET, index=False)
 
-    print("Events (interval = matched data gap, or documented time + duration):")
+    print("Events (interval = matched data gap, else seen in the raw data, else documented time + duration):")
     for ev in events.itertuples():
         mine = curves["event"].str.contains(ev.label, regex=False)
-        gap = f"gap {ev.gap_start:9.2f} to {ev.gap_end:9.2f} h" if pd.notna(ev.gap_start) else "no gap" + " " * 25
-        print(f"  {ev.label:<52} {gap}  overlap {int((mine & curves['event_overlap']).sum()):>3}"
+        span = f"{ev.interval_from:<10} {ev.start:9.2f} to {ev.end:9.2f} h"
+        print(f"  {ev.label:<52} {span}  overlap {int((mine & curves['event_overlap']).sum()):>3}"
               f"  first after {int((mine & curves['first_after_event']).sum())}")
     print("Cold spells (temperature sensor error):")
     spell = in_cold_spell(readings["t"])

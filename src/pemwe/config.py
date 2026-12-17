@@ -65,8 +65,16 @@ EVENTS = [
 
 # Step 4b: the temperature sensor is wrong in these spells (h, edges included): it reads 21 to 49 °C while the HFR
 # and voltage match the neighbouring loops. Spell 1 starts at the raw sensor drop (81.6 -> 66.8 °C in 6 s at
-# 8,039.2065 h); the other edges are the first and last cold check-up reading, rounded outward to 0.1 h.
-COLD_SPELLS_H = [(8_039.206, 8_463.0), (8_786.2, 8_786.4), (9_548.8, 9_759.2)]
+# 8,039.2065 h). Spells 1 and 3 end where the raw temperature is back above 50 °C (last row below: 8,474.82 and
+# 9,761.38 h), rounded outward to 0.1 h, so the stress and start-stop rows are covered for step 12. The other edges
+# are the first and last cold check-up reading, rounded outward to 0.1 h.
+COLD_SPELLS_H = [(8_039.206, 8_474.9), (8_786.2, 8_786.4), (9_548.8, 9_761.4)]
+
+# Step 4b: documented events that leave no data gap but show in the raw data: interval (h) from the raw rows,
+# rounded outward to 0.1 h. Pump error (5,609 h; Table 3 marks the heater "unstable"): the temperature falls from
+# 80 to 31 °C and the current at 2 V from 3.4 to 1.8 A/cm² (last row at 79 °C or more before the dip: 5,609.37 h;
+# first after: 5,610.54 h). A real dip, not a sensor error.
+EVENT_RAW_INTERVALS_H = {5_609: (5_609.3, 5_610.6)}
 
 # Output of step 4: one row per check-up curve (the split plus flags), and the event table.
 CURVES_PARQUET = PROCESSED_DIR / "curves.parquet"
