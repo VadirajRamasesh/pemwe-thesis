@@ -9,13 +9,18 @@ Steps 4c and 5: at each forecast cut-off (and 13,600 h), all raw rows are cut at
 what is left: every curve with available_at < c (flags, substituted temperature, E_rev(T) split), the temperature
 slopes of that cut-off, its parts corrected to 80 °C, its recovery r_hat and its forecast input (recovered level)
 must come out exactly the same as from the full data.
+
+No check-up spans a forecast cut-off, so the three-cycle rule (a value is final only once cycle 2 is) is also
+tested at an extra cut-off inside a check-up: 3,024 h, in cycle 2 of technique 5, loop 57 (3,023.21 to
+3,024.75 h, its 3 A/cm² hold at 3,024.67 h), when cycles 0 and 1 are final (step 3 and steps 4c to 5).
 """
 import pandas as pd
 import pytest
 
 from pemwe import checkup, config, flags, recovery, split, temperature
 
-CUTS = [76.25, 1000, 2000, 5000, config.T_CLEAN_MAX_H]
+INSIDE_CHECKUP_H = 3_024.0  # cycle 2 of technique 5, loop 57 (see the module docstring)
+CUTS = [76.25, 1000, 2000, INSIDE_CHECKUP_H, 5000, config.T_CLEAN_MAX_H]
 
 needs_full = pytest.mark.skipif(not config.EC_PARQUET.exists(), reason="run `python -m pemwe.load` first")
 
@@ -68,8 +73,12 @@ def full_4c(raw, raw_t, full):
 @pytest.mark.parametrize("cut", config.CUTOFFS_H + [config.T_CLEAN_MAX_H])
 def test_no_peeking_temperature_and_recovery(raw, raw_t, full_4c, cut):
     cut_raw = raw[raw["t"] < cut]
-    curves_t, slopes, curves_80, r_hat, forecast_input = steps_4_to_5(cut_raw, raw_t[raw_t < cut], *steps_2_and_3(cut_raw))
-    full_curves_t, full_slopes, full_curves_80, full_r_hat, full_forecast_input = full_4c
+    compare_4_to_5(steps_4_to_5(cut_raw, raw_t[raw_t < cut], *steps_2_and_3(cut_raw)), full_4c, cut)
+
+
+def compare_4_to_5(got_tables, full_tables, cut):
+    curves_t, slopes, curves_80, r_hat, forecast_input = got_tables
+    full_curves_t, full_slopes, full_curves_80, full_r_hat, full_forecast_input = full_tables
     expected = full_curves_t[full_curves_t["available_at"] < cut].set_index(split.CURVE).sort_index()
     got = curves_t.set_index(split.CURVE).reindex(expected.index)
     assert len(expected) > 0
@@ -80,6 +89,27 @@ def test_no_peeking_temperature_and_recovery(raw, raw_t, full_4c, cut):
         assert len(mine) > 0
         pd.testing.assert_frame_equal(got_table[got_table["cutoff_h"] == cut].reset_index(drop=True), mine,
                                       check_dtype=False)
+
+
+@needs_full
+def test_no_peeking_inside_a_check_up(raw, raw_t, full, monkeypatch):
+    cut = INSIDE_CHECKUP_H
+    splits, three_cycle = full[1], full[2]
+    # the cut-off really lies inside the check-up: cycles 0 and 1 final, cycle 2 not, nor its three-cycle values
+    s = splits[(splits["tech"] == 5) & (splits["loop"] == 57)].set_index("cyc")
+    cycle_2_start = raw.loc[(raw["tech"] == 5) & (raw["loop"] == 57) & (raw["cyc"] == 2), "t"].min()
+    assert (s.loc[[0, 1], "available_at"] < cut).all() and cycle_2_start < cut < s.loc[2, "t"]
+    t3c = three_cycle[(three_cycle["tech"] == 5) & (three_cycle["loop"] == 57)]
+    assert len(t3c) == 3 and (t3c["available_at"] > cut).all()
+
+    monkeypatch.setattr(config, "CUTOFFS_H", [cut])  # steps 4c and 5 then run at this cut-off (and 13,600 h)
+    full_tables = steps_4_to_5(raw, raw_t, *full)
+    cut_raw = raw[raw["t"] < cut]
+    compare_4_to_5(steps_4_to_5(cut_raw, raw_t[raw_t < cut], *steps_2_and_3(cut_raw)), full_tables, cut)
+    # and the rule is exercised: cycles 0 and 1 are in the forecast input, without three-cycle values
+    fin = full_tables[4]
+    f = fin[(fin["cutoff_h"] == cut) & (fin["tech"] == 5) & (fin["loop"] == 57)]
+    assert sorted(f["cyc"]) == [0, 1] and f[["catalyst_3c", "rest_3c", "available_at_3c"]].isna().all().all()
 
 
 @needs_full
