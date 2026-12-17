@@ -5,9 +5,14 @@ It reads data/processed/ec.parquet (step 1), checkup.parquet (step 2) and split.
 data/processed/curves.parquet (one row per check-up curve: the split plus flags) and events.parquet.
 
 - clean = available_at < 13,600 h (every cut-off is applied to available_at, never to t).
-- Each documented event is matched to the longest gap in the raw data (no rows for more than 0.5 h) that starts
-  within 30 h of its documented time. Its interval is that gap; without a gap, the interval seen in the raw data
+- Each documented event is matched to the earliest gap in the raw data (no rows for more than 0.5 h) that starts
+  within 30 h of its documented time (step 5b: earliest, not longest, so a later gap can never change the match;
+  no event in this dataset has two). Its interval is that gap; without a gap, the interval seen in the raw data
   (config.EVENT_RAW_INTERVALS_H: the pump error's temperature dip), else [documented time, + duration].
+- These are the final flags, in hindsight (all data): for description and scoring only. The flags as known at
+  each cut-off (flags_at, step 5b) use only raw rows and documented events before it: a gap still open at the
+  cut-off stays open (no end yet), and an event with no gap yet is pending (no flags) until 30 h after its
+  documented time. The temperature slope fits and the forecast input use these.
 - event_overlap: the curve's span (its first raw row to its available_at) reaches into an event interval.
 - first_after_event: the first technique 3 curve and the first technique 5 curve that start after an event ends.
 - event: the events behind these flags.
@@ -26,32 +31,48 @@ GAP_MIN_H = 0.5          # a stretch with no raw rows longer than this is a gap
 MATCH_WITHIN_H = 30.0    # a gap belongs to an event if it starts this close to the documented time
 
 
-def data_gaps(t) -> pd.DataFrame:
-    """Gaps in the raw data: gap_start = the last row before, gap_end = the first row after (h)."""
+def data_gaps(t, cutoff_h=None) -> pd.DataFrame:
+    """Gaps in the raw data: gap_start = the last row before, gap_end = the first row after (h).
+
+    cutoff_h (step 5b): t holds the rows before the cut-off only. If the cut-off is more than GAP_MIN_H after the
+    last row, the data has stopped: an open gap from the last row, with gap_end empty (not known yet).
+    """
     t = np.sort(np.asarray(t, dtype=float))
     k = np.flatnonzero(np.diff(t) > GAP_MIN_H)
-    return pd.DataFrame({"gap_start": t[k], "gap_end": t[k + 1]})
+    gaps = pd.DataFrame({"gap_start": t[k], "gap_end": t[k + 1]})
+    if cutoff_h is not None and len(t) and cutoff_h - t[-1] > GAP_MIN_H:
+        gaps.loc[len(gaps)] = [t[-1], np.nan]
+    return gaps
 
 
-def match_events(events, gaps: pd.DataFrame, raw_intervals=None) -> pd.DataFrame:
+def match_events(events, gaps: pd.DataFrame, raw_intervals=None, cutoff_h=None) -> pd.DataFrame:
     """One row per documented event, with its matched gap (if any) and the interval used for the flags.
 
     raw_intervals: {documented time: (start, end)} for events with no gap that show in the raw data.
-    interval_from says where the interval comes from: "data gap", "raw data" or "documented".
+    interval_from says where the interval comes from: "data gap", "raw data" or "documented"; and, as known at a
+    cut-off (cutoff_h, step 5b; gaps from rows before it only): "open data gap" (no end yet, end empty) or
+    "pending" (no gap yet, but one may still come: no interval). Events documented after the cut-off are left out.
     """
     raw_intervals = raw_intervals or {}
     rows = []
     for time_h, duration_h, what in events:
+        if cutoff_h is not None and time_h >= cutoff_h:
+            continue  # not documented yet at the cut-off
         near = gaps[(gaps["gap_start"] - time_h).abs() <= MATCH_WITHIN_H]
         gap_start = gap_end = np.nan
         if len(near):
-            g = near.loc[(near["gap_end"] - near["gap_start"]).idxmax()]
+            g = near.loc[near["gap_start"].idxmin()]  # the earliest: a later gap can never change the match
             gap_start, gap_end = g["gap_start"], g["gap_end"]
-            start, end, source = gap_start, gap_end, "data gap"
+            start, end = gap_start, gap_end
+            source = "data gap" if np.isfinite(gap_end) else "open data gap"
+        elif cutoff_h is not None and cutoff_h <= time_h + MATCH_WITHIN_H:
+            start, end, source = np.nan, np.nan, "pending"
         elif time_h in raw_intervals:
             (start, end), source = raw_intervals[time_h], "raw data"
         else:
             start, end, source = float(time_h), float(time_h + (duration_h or 0)), "documented"
+        if cutoff_h is not None and end >= cutoff_h:
+            end = np.nan  # not over yet at the cut-off
         rows.append({
             "label": f"{what} ({time_h:,} h)", "documented_h": time_h, "duration_h": duration_h,
             "gap_start": gap_start, "gap_end": gap_end, "start": float(start), "end": float(end),
@@ -67,10 +88,13 @@ def flag_curves(curves: pd.DataFrame, events: pd.DataFrame) -> pd.DataFrame:
     out["first_after_event"] = False
     labels = {i: [] for i in out.index}
     for ev in events.itertuples():
-        overlap = (out["t_start"] < ev.end) & (out["available_at"] >= ev.start)
+        if not np.isfinite(ev.start):
+            continue  # pending: no interval yet (step 5b)
+        end = ev.end if np.isfinite(ev.end) else np.inf  # open: not over yet, so nothing comes after it
+        overlap = (out["t_start"] < end) & (out["available_at"] >= ev.start)
         first_after = []
         for tech in (3, 5):
-            later = out[(out["tech"] == tech) & (out["t_start"] >= ev.end)]
+            later = out[(out["tech"] == tech) & (out["t_start"] >= end)]
             if len(later):
                 first_after.append(later["t_start"].idxmin())
         out.loc[overlap, "event_overlap"] = True
@@ -79,6 +103,20 @@ def flag_curves(curves: pd.DataFrame, events: pd.DataFrame) -> pd.DataFrame:
             labels[i].append(ev.label)
     out["event"] = pd.Series({i: "; ".join(v) for i, v in labels.items()})
     return out
+
+
+def flags_at(curves: pd.DataFrame, raw_t, cutoff_h: float) -> pd.DataFrame:
+    """The event flags as known at the cut-off (step 5b): only raw rows and documented events before it.
+
+    One row per curve with available_at < cutoff_h: cutoff_h, tech, loop, cyc, event_overlap, first_after_event, event.
+    """
+    t = np.asarray(raw_t, dtype=float)
+    t = t[t < cutoff_h]
+    events = match_events(config.EVENTS, data_gaps(t, cutoff_h), config.EVENT_RAW_INTERVALS_H, cutoff_h)
+    before = curves.loc[curves["available_at"] < cutoff_h, CURVE + ["t_start", "available_at"]]
+    out = flag_curves(before, events)[CURVE + ["event_overlap", "first_after_event", "event"]]
+    out.insert(0, "cutoff_h", cutoff_h)
+    return out.reset_index(drop=True)
 
 
 def in_cold_spell(t) -> np.ndarray:
@@ -121,7 +159,8 @@ def window_counts(raw_t: pd.Series, readings: pd.DataFrame, curves: pd.DataFrame
 
 
 def build_curves(raw_t, checkup_raw: pd.DataFrame, readings: pd.DataFrame, splits: pd.DataFrame):
-    """The curve table (splits plus t_start, clean and all flags) and the event table.
+    """The curve table (splits plus t_start, clean and all flags), the event table, and the event flags as known
+    at each cut-off (config.CUTOFFS_H and the clean-window end; step 5b).
 
     raw_t: time of every raw row (for the data gaps); checkup_raw: the raw check-up rows (for t_start).
     """
@@ -133,7 +172,9 @@ def build_curves(raw_t, checkup_raw: pd.DataFrame, readings: pd.DataFrame, split
     curves = flag_curves(curves, events)
     curves = flag_temperature(curves, readings)
     curves = flag_fit_quality(curves)
-    return curves, events
+    snapshots = pd.concat([flags_at(curves, raw_t, cut) for cut in config.CUTOFFS_H + [config.T_CLEAN_MAX_H]],
+                          ignore_index=True)
+    return curves, events, snapshots
 
 
 def main() -> None:
@@ -141,9 +182,10 @@ def main() -> None:
     raw_t = pd.read_parquet(config.EC_PARQUET, columns=["t"])["t"]
     readings = pd.read_parquet(config.CHECKUP_PARQUET)
     splits = pd.read_parquet(config.SPLIT_PARQUET)
-    curves, events = build_curves(raw_t, checkup.load_checkups(), readings, splits)
+    curves, events, snapshots = build_curves(raw_t, checkup.load_checkups(), readings, splits)
     curves.to_parquet(config.CURVES_PARQUET, index=False)
     events.to_parquet(config.EVENTS_PARQUET, index=False)
+    snapshots.to_parquet(config.FLAGS_AT_PARQUET, index=False)
 
     print("Events (interval = matched data gap, else seen in the raw data, else documented time + duration):")
     for ev in events.itertuples():
@@ -151,6 +193,13 @@ def main() -> None:
         span = f"{ev.interval_from:<10} {ev.start:9.2f} to {ev.end:9.2f} h"
         print(f"  {ev.label:<52} {span}  overlap {int((mine & curves['event_overlap']).sum()):>3}"
               f"  first after {int((mine & curves['first_after_event']).sum())}")
+    print("Event flags as known at each cut-off, against the final flags (hindsight):")
+    final = curves.set_index(CURVE)[["event_overlap", "first_after_event"]]
+    for cut, snap in snapshots.groupby("cutoff_h"):
+        s = snap.set_index(CURVE)[["event_overlap", "first_after_event"]]
+        differ = (s != final.loc[s.index]).any(axis=1)
+        print(f"  {cut:>8,} h: {len(s):>5} curves, {int(s['event_overlap'].sum())} overlap, "
+              f"{int(s['first_after_event'].sum())} first after an event; differ from hindsight: {int(differ.sum())}")
     print("Cold spells (temperature sensor error):")
     spell = in_cold_spell(readings["t"])
     for start, end in config.COLD_SPELLS_H:

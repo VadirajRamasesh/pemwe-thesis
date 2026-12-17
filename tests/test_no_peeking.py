@@ -59,8 +59,8 @@ def raw_t():
 
 
 def steps_4_to_5(raw, raw_t, readings, splits, three_cycle):
-    curves, _ = flags.build_curves(raw_t, raw, readings, splits)
-    curves_t, slopes, curves_80 = temperature.build(readings, curves)
+    curves, _, flags_at = flags.build_curves(raw_t, raw, readings, splits)
+    curves_t, slopes, curves_80 = temperature.build(readings, curves, flags_at)
     return (curves_t, slopes, curves_80) + recovery.build(curves_t, curves_80, three_cycle)
 
 

@@ -14,10 +14,10 @@ def test_data_gaps():
 
 
 def test_match_events():
-    gaps = pd.DataFrame({"gap_start": [100.2, 150.0, 151.0], "gap_end": [101.0, 160.0, 151.6]})
+    gaps = pd.DataFrame({"gap_start": [100.2, 150.0, 151.0], "gap_end": [101.0, 150.6, 160.0]})
     ev = flags.match_events([(101, None, "a"), (170, 20, "b"), (300, 5, "c")], gaps).set_index("documented_h")
     assert (ev.loc[101, "start"], ev.loc[101, "end"]) == (100.2, 101.0)  # nearest gap
-    assert (ev.loc[170, "start"], ev.loc[170, "end"]) == (150.0, 160.0)  # the longer of two gaps within 30 h
+    assert (ev.loc[170, "start"], ev.loc[170, "end"]) == (150.0, 150.6)  # the earliest of two gaps within 30 h (5b)
     assert (ev.loc[300, "start"], ev.loc[300, "end"]) == (300.0, 305.0)  # no gap: documented time + duration
     assert np.isnan(ev.loc[300, "gap_start"])
     assert ev.loc[101, "label"] == "a (101 h)"
@@ -25,6 +25,51 @@ def test_match_events():
     # an interval seen in the raw data is used when there is no gap
     ev = flags.match_events([(300, 5, "c")], gaps, {300: (300.3, 301.6)}).iloc[0]
     assert (ev["start"], ev["end"], ev["interval_from"]) == (300.3, 301.6, "raw data")
+
+
+def test_data_gaps_open_at_the_cut_off():
+    g = flags.data_gaps([0.0, 0.1, 0.2], cutoff_h=1.0)  # the rows stop at 0.2 h and are still missing at 1.0 h
+    assert g["gap_start"].tolist() == [0.2] and np.isnan(g["gap_end"].iloc[0])
+    assert len(flags.data_gaps([0.0, 0.1, 0.2], cutoff_h=0.6)) == 0  # 0.4 h without rows is not a gap yet
+
+
+def rows_until(end_h):
+    return np.arange(0.0, end_h, 0.1)  # one raw row every 0.1 h
+
+
+def test_match_events_at_a_cut_off():
+    """Step 5b: as known at a cut-off, from rows before it only."""
+    ev = [(100, None, "a")]
+    # documented after the cut-off: not known yet
+    assert len(flags.match_events(ev, flags.data_gaps(rows_until(99.0), 99.5), cutoff_h=99.5)) == 0
+    # no gap yet, within 30 h after the documented time: pending, no interval
+    e = flags.match_events(ev, flags.data_gaps(rows_until(110.0), 110.0), cutoff_h=110.0).iloc[0]
+    assert e["interval_from"] == "pending" and np.isnan(e["start"]) and np.isnan(e["end"])
+    # more than 30 h after the documented time and still no gap: the documented interval, as in hindsight
+    e = flags.match_events(ev, flags.data_gaps(rows_until(131.0), 131.0), cutoff_h=131.0).iloc[0]
+    assert (e["interval_from"], e["start"], e["end"]) == ("documented", 100.0, 100.0)
+    # the data stopped at 100.2 h and is still missing at the cut-off: an open gap with no end
+    t = rows_until(100.25)
+    e = flags.match_events(ev, flags.data_gaps(t, 101.0), cutoff_h=101.0).iloc[0]
+    assert e["interval_from"] == "open data gap" and e["start"] == pytest.approx(t[-1]) and np.isnan(e["end"])
+
+
+def test_flags_at(monkeypatch):
+    """Step 5b: no flags from a gap that is still open; once it has ended, the same flags as in hindsight."""
+    monkeypatch.setattr(config, "EVENTS", [(100, None, "a")])
+    monkeypatch.setattr(config, "EVENT_RAW_INTERVALS_H", {})
+    raw_t = np.r_[np.arange(90.0, 100.25, 0.1), np.arange(103.0, 200.0, 0.1)]  # no rows from 100.2 to 103.0 h
+    curves = pd.DataFrame({"tech": [3, 3, 5], "loop": [1, 2, 1], "cyc": 2, "t_start": [99.5, 103.5, 98.0],
+                           "available_at": [103.0, 104.0, 99.0]})  # loop 1, tech 3: cut by the gap, final at 103 h
+    early = flags.flags_at(curves, raw_t, 101.0)
+    assert early[["tech", "loop"]].values.tolist() == [[5, 1]]  # the only curve final before 101 h
+    assert not early["event_overlap"].any() and not early["first_after_event"].any()
+    late = flags.flags_at(curves, raw_t, 105.0).set_index(["tech", "loop"])
+    assert late["event_overlap"].tolist() == [True, False, False]
+    assert late["first_after_event"].tolist() == [False, True, False]
+    hindsight = flags.flag_curves(curves, flags.match_events(config.EVENTS, flags.data_gaps(raw_t)))
+    assert late["event_overlap"].tolist() == hindsight["event_overlap"].tolist()
+    assert late["first_after_event"].tolist() == hindsight["first_after_event"].tolist()
 
 
 def test_flag_curves():
@@ -92,6 +137,20 @@ def test_full_clean_window_targets(full):
     c = full["curves"]
     assert int((c["clean"] & (c["reason"] == "ok")).sum()) == 1561
     assert (c["clean"] == (c["available_at"] < config.T_CLEAN_MAX_H)).all()
+
+
+@needs_full
+def test_full_flags_at_the_forecast_cut_offs_equal_hindsight(full):
+    """Step 5b: at 1,000, 2,000, 5,000 and 13,600 h no event is pending or open, so the flags as known then
+    equal the final flags for every curve final before the cut-off."""
+    snap = pd.read_parquet(config.FLAGS_AT_PARQUET)
+    assert sorted(snap["cutoff_h"].unique()) == config.CUTOFFS_H + [config.T_CLEAN_MAX_H]
+    final = full["curves"].set_index(["tech", "loop", "cyc"])
+    for cut, s in snap.groupby("cutoff_h"):
+        s = s.set_index(["tech", "loop", "cyc"])
+        assert set(s.index) == set(final.index[final["available_at"] < cut])
+        for col in ["event_overlap", "first_after_event", "event"]:
+            assert s[col].tolist() == final.loc[s.index, col].tolist()
 
 
 @needs_full

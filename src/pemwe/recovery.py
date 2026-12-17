@@ -38,6 +38,8 @@ def parts_at(curves_t: pd.DataFrame, curves_80: pd.DataFrame, split_3c: pd.DataF
     out["catalyst_3c"] = (d["catalyst_3c"] - (d["catalyst"] - d["catalyst_80"])).mask(not_yet)
     out["rest_3c"] = (d["rest_3c"] - (d["rest"] - d["rest_80"])).mask(not_yet)
     out["available_at_3c"] = out["available_at_3c"].mask(not_yet)
+    flags = ["event_overlap", "first_after_event", "event"]  # as known at this cut-off (step 5b)
+    out[flags] = d[flags]
     return out.reset_index(drop=True)
 
 

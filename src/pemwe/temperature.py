@@ -38,6 +38,7 @@ STEP = ["tech", "cyc", "step"]           # one check-up step of one curve type, 
 PARTS = ["V", "HFR", "resistance", "catalyst", "rest", "catalyst_T", "rest_T"]  # slopes are measured for these
 CORRECTABLE = ["resistance", "catalyst", "rest", "catalyst_T", "rest_T"]          # these may be corrected to 80 °C
 MIN_T_RATIO = 2.0                        # a slope is clear if it is more than this many standard errors from zero
+EVENT_FLAGS = ["event_overlap", "first_after_event"]
 T_SPLIT_COLS = {"reason": "reason_T", "fixed": "fixed_T", "catalyst": "catalyst_T", "rest": "rest_T",
                 "tafel_mV_dec": "tafel_mV_dec_T", "r2": "r2_T"}
 
@@ -79,12 +80,17 @@ def add_split_t(curves: pd.DataFrame, readings: pd.DataFrame) -> pd.DataFrame:
     return curves.merge(split_t(readings), on=CURVE, how="left", validate="one_to_one")
 
 
-def loop_pairs(curves: pd.DataFrame, cutoff_h: float) -> pd.DataFrame:
+def loop_pairs(curves: pd.DataFrame, cutoff_h: float, flags_at: pd.DataFrame | None = None) -> pd.DataFrame:
     """Differences (loop k+1 minus loop k) of T_used and PARTS between consecutive loops of the same curve type.
 
     Only curves that are split, have a reliable temperature, carry no event flag and are available before the
     cut-off. The column loop holds the later loop of each pair.
+    flags_at (step 5b): the event flags as known at each cut-off (flags.flags_at); without it, the curves' own.
     """
+    if flags_at is not None:
+        snap = flags_at[flags_at["cutoff_h"] == cutoff_h].set_index(CURVE)[EVENT_FLAGS]
+        curves = curves.drop(columns=EVENT_FLAGS).join(snap, on=CURVE)
+        curves[EVENT_FLAGS] = curves[EVENT_FLAGS].eq(True)  # curves after the cut-off have none; they are left out
     use = ((curves["reason"] == "ok") & (curves["reason_T"] == "ok") & ~curves["T_unreliable"] & ~curves["event_overlap"]
            & ~curves["first_after_event"] & (curves["available_at"] < cutoff_h))
     cols = ["T_used"] + PARTS
@@ -126,11 +132,11 @@ def fit_slope(x, y, cluster) -> dict:
             "loo_rms_without": rms_without, "loo_rms_with": rms_with}
 
 
-def slopes_table(curves: pd.DataFrame, cutoffs) -> pd.DataFrame:
+def slopes_table(curves: pd.DataFrame, cutoffs, flags_at: pd.DataFrame | None = None) -> pd.DataFrame:
     """One row per cut-off and part: the measured temperature slope and whether the correction is used."""
     rows = []
     for cut in cutoffs:
-        d = loop_pairs(curves, cut)
+        d = loop_pairs(curves, cut, flags_at)
         for part in PARTS:
             unit = "mOhm cm2/K" if part == "HFR" else "V/K"
             rows.append({"cutoff_h": cut, "part": part, "unit": unit, **fit_slope(d["T_used"], d[part], d["loop"])})
@@ -158,12 +164,16 @@ def to_80(curves: pd.DataFrame, slopes: pd.DataFrame, cutoff_h: float) -> pd.Dat
     return out.reset_index(drop=True)
 
 
-def build(readings: pd.DataFrame, curves: pd.DataFrame):
-    """curves_t, the slope table and curves_80 for every cut-off (config.CUTOFFS_H and the clean-window end)."""
+def build(readings: pd.DataFrame, curves: pd.DataFrame, flags_at: pd.DataFrame):
+    """curves_t, the slope table and curves_80 for every cut-off (config.CUTOFFS_H and the clean-window end).
+
+    flags_at: the event flags as known at each cut-off (step 5b); the slope fits use them and curves_80 carries them.
+    """
     curves_t = add_split_t(curves, readings)
     cutoffs = config.CUTOFFS_H + [config.T_CLEAN_MAX_H]
-    slopes = slopes_table(curves_t, cutoffs)
+    slopes = slopes_table(curves_t, cutoffs, flags_at)
     curves_80 = pd.concat([to_80(curves_t, slopes, cut) for cut in cutoffs], ignore_index=True)
+    curves_80 = curves_80.merge(flags_at, on=["cutoff_h"] + CURVE, how="left", validate="one_to_one")
     return curves_t, slopes, curves_80
 
 
@@ -171,7 +181,7 @@ def main() -> None:
     print("Reading the outputs of steps 2 and 4b ...")
     readings = pd.read_parquet(config.CHECKUP_PARQUET)
     curves = pd.read_parquet(config.CURVES_PARQUET)
-    curves_t, slopes, curves_80 = build(readings, curves)
+    curves_t, slopes, curves_80 = build(readings, curves, pd.read_parquet(config.FLAGS_AT_PARQUET))
     curves_t.to_parquet(config.CURVES_T_PARQUET, index=False)
     slopes.to_parquet(config.SLOPES_PARQUET, index=False)
     curves_80.to_parquet(config.CURVES_80_PARQUET, index=False)

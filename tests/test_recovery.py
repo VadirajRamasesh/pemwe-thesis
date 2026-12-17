@@ -95,7 +95,7 @@ def test_parts_at():
     curves_t = pd.DataFrame({**key, "catalyst": [0.40, 0.41], "rest": [0.02, 0.03]})
     curves_80 = pd.DataFrame({**key, "cutoff_h": 100, "t": [10.0, 60.0], "available_at": [11.0, 61.0], "T_used": 79.0,
                               "V_80": [1.9, 1.91], "resistance_80": [0.36, 0.36], "catalyst_80": [0.399, 0.41],
-                              "rest_80": [0.02, 0.03]})
+                              "rest_80": [0.02, 0.03], "event_overlap": False, "first_after_event": False, "event": ""})
     split_3c = pd.DataFrame({**key, "available_at": [90.0, 120.0], "catalyst_3c": [0.395, 0.405], "rest_3c": [0.025, 0.035]})
     p = recovery.parts_at(curves_t, curves_80, split_3c, 100).set_index("loop")
     assert p.loc[1, "catalyst_rest"] == pytest.approx(0.399 + 0.02)
