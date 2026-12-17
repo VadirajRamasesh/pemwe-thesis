@@ -103,6 +103,7 @@ Read this file and DECISIONS.md at the start of every session.
 - `data/raw_parts/` the raw data file in five pieces (GitHub refuses files over 100 MB); `python -m pemwe.get_data` rebuilds it.
 - `src/pemwe/` the code. `tests/` pytest tests. `data/raw/` input files (not in git). `data/processed/` outputs (not in git).
 - Note: in exploration the −Im(Z) column was called `ImZ`; in the project it is `neg_ImZ`.
+- `analysis/` read-only scripts behind numbers in DECISIONS.md (Data notes); each says what it prints. Not imported by the code.
 - `exploration/` scripts from the first look at the data, made in a chat before this project. They are untested and for reference only (column names, how the HFR was read). Do not import from them; rebuild each piece properly in its step.
 
 ## Commands
