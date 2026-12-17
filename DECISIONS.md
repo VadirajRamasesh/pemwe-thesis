@@ -29,6 +29,8 @@ Code that splits the cell voltage into resistance and catalyst parts, removes th
 | 2026-12-17 | Step 3b fix 2: every reading and split gets available_at = the time of the last raw row of its hold and EIS labels, all pieces and sweeps (the cautious choice, approved by Vadi); for a split, the latest of its curve. t stays (time of the voltage hold). Every forecast cut-off is applied to available_at, never to t. A permanent no-peeking test cuts the raw rows before processing (76.25 h mid-sweep, 1,000, 2,000, 5,000, 13,600 h) and checks every reading and split with available_at < cut is identical. With the old t rule it fails at 76.25 h; at the planned cut-offs the old rule happened not to leak. Curve counts by available_at: 19 / 39 / 96 / 261 (unchanged). |
 | 2026-12-17 | Step 3b fix 3: a physical run = rows in file order with the same (tech, loop, cyc) and rising step numbers (new run where the label changes or the step goes down). An EIS from another run than its hold is not used (eis_other_run, 1 case: technique 5, loop 264). A split whose 11 readings come from more than one run gets no split ("mixed runs": technique 5, loop 264, cycles 0 and 1; cycle 1 also lacks its 3 A/cm² hold). 63 labels span more than one run (loop 45: 1, loop 97: 1, loop 264: 61); no hold piece or sweep spans two runs. Nothing before 13,600 h changes. |
 | 2026-12-17 | Step 3b fix 4: a split is ok only if all 10 low steps are usable (finite V, measured i > 0, finite HFR after filling), the 3 A/cm² reading has finite V, i > 0 and finite HFR, the readings come from one run, and every result is finite. The fit uses only usable low steps. New reasons: "non-positive current", "non-finite result". No count changes on this data. (The guard showed that an older test had quietly fitted 8 points where two voltages were empty; the test is fixed.) |
+| 2026-12-17 | The temperature is a sensor error from 8,075.9 to 9,759.2 h (cold check-up readings of 24 to 31 °C in loops 155, 158 to 162, 169 and 184 to 188, while the HFR, 122 to 125 mΩ·cm², and the voltage match the neighbouring loops). Step 4 flags it by time window, not by a list of loops. |
+| 2026-12-17 | Step 4 also flags Tafel fits with low R² (worst: 0.872, technique 5, loop 98, cycle 0). |
 | Earlier | Scoring only up to 13,600 h. Cut-offs at 1,000, 2,000 and 5,000 h. No neural networks. Chemistry for cross-checks only. Datasets never mixed. Test rules fixed before any forecast (step 6). |
 
 ## Open
@@ -42,7 +44,7 @@ Code that splits the cell voltage into resistance and catalyst parts, removes th
 | 0 Set up the project | Done |
 | 1 Load the raw data file | Done: 10,152,317 rows, loops 0 to 409, 0.003 to 21,689.035 h, techniques 1 to 5 |
 | 2 Pick one reading per check-up step | Done (rebuilt from the handover): 71,959 readings from 2,402 curves; loop 0 1.9243 V, 122.70 mΩ·cm²; loop 1 1.9194 V, 120.26 mΩ·cm²; 28 tests pass |
-| 3b Fixes after the Codex review | In progress: fixes 1 to 4 done (HFR crossing, available_at and no-peeking test, physical runs, guards); docs to do |
+| 3b Fixes after the Codex review | Done: missing HFRs 70 → 5; 2,396 splits (1,561 before 13,600 h); reference splits unchanged; catalyst part before 13,600 h changed by at most 0.091 mV; available_at and no-peeking test; 52 tests pass |
 | 3 Split the voltage | Done: 2,397 of 2,402 curves split (1,561 before 13,600 h). Loop 1: 1.9194 = 1.18 + 0.3607 + 0.3609 + 0.0178 V, Tafel 49.2 mV/dec. Loop 260: 2.0002 = 1.18 + 0.3912 + 0.4138 + 0.0152 V, Tafel 59.4 mV/dec. 39 tests pass |
 | 4 to 15 | Not started |
 
@@ -60,8 +62,8 @@ Code that splits the cell voltage into resistance and catalyst parts, removes th
 - 6 curves have no split (2,396 of 2,402 split): technique 3, loop 45, cycle 2 (one stray reading from the 2,344 h restart); technique 3, loop 229, cycle 0 (only steps 42 to 58); 3 interrupted curves after 13,600 h (technique 3, loop 330, cycle 1; technique 5, loop 264, cycle 1; technique 5, loop 325, cycle 0), all missing the 3 A/cm² hold; and technique 5, loop 264, cycle 0 (mixed runs).
 - Since step 3b only one curve needs a filled low-step HFR: technique 5, loop 264, cycle 1 (its EIS came from another run), which has no split anyway (before step 3b: 64 curves, 23 before 13,600 h). The fill rule stays as a safeguard.
 - Tafel fit quality (R²): median 0.9988, 1st percentile 0.9918, lowest 0.872 (technique 5, loop 98, cycle 0, 5,133 h, shortly after the 5,057 h data extraction restart).
-- Cold curves at 3 A/cm², technique 3, cycle 2: loops 158 to 162 (8,232 to 8,438 h, 23.7 to 28.2 °C) and loops 184 to 188 (9,550 to 9,759 h, 29.5 to 31.3 °C; ends just before the 9,764 h potentiostat failure). Real or sensor error: to check in step 4.
+- Cold curves at 3 A/cm², technique 3, cycle 2: loops 158 to 162 (8,232 to 8,438 h, 23.7 to 28.2 °C) and loops 184 to 188 (9,550 to 9,759 h, 29.5 to 31.3 °C; ends just before the 9,764 h potentiostat failure). Sensor error (see Decisions, 2026-12-17).
 
 ## Next step
 
-Propose step 4 (plan first, wait for Vadi's OK): mark the clean window, flag the documented events and the cold curves, handle the temperature effect, add the wait_s column. Then part 3 of the step 2 line-by-line explanation and the step 3 explanation.
+Line-by-line explanation: part 4 (step 2 main() and tests), the step 3 code and the step 3b changes. Then propose step 4 (plan first, wait for Vadi's OK): mark the clean window (by available_at), flag the documented events, flag the unreliable temperature window (8,075.9 to 9,759.2 h), handle the temperature effect, flag low-R² Tafel fits, add the wait_s column.

@@ -8,6 +8,7 @@ Which part of a PEM water electrolysis cell ages, and how early can we tell? Ana
 2. `pip install -r requirements.txt`, then `pip install -e .`
 3. `python -m pemwe.get_data` (rebuilds the raw data file from `data/raw_parts/`). The analytical dataset is not in the repository yet.
 4. `python -m pemwe.load` (step 1: builds the full data table)
-5. `python -m pytest`
+5. `python -m pemwe.checkup` (step 2: one reading per check-up step), then `python -m pemwe.split` (step 3: the voltage split)
+6. `python -m pytest`
 
 Working rules, data facts and the step plan: `CLAUDE.md`. Progress and decisions: `DECISIONS.md`.

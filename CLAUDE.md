@@ -31,6 +31,7 @@ Read this file and DECISIONS.md at the start of every session.
 - Not in git yet: the analytical dataset (zip; unzip into `data/raw/analytical/` when step 14 needs it) and the two documentation PDFs (optional, `docs/`).
 - Columns, in file order, and their short names in the code (see `src/pemwe/load.py`): `time/h` → `t` (h); `i/(A/cm2)` → `i` (current density, A/cm²); `voltage/V` → `V` (V); `freq/Hz` → `f` (Hz, 0 when no EIS); `Re(Z)/Ohm` → `ReZ` (Ω, whole 4 cm² cell; × 4 cm² gives Ω·cm²); `-Im(Z)/Ohm` → `neg_ImZ` (minus the imaginary part, Ω); `temperature/C` → `T` (°C); `Technique no.` → `tech`; `Technique Loops` → `loop`; `Cycle no. within technique` → `cyc`; `Step no. within cycle` → `step`. Units confirmed against the documentation (Table 2) in step 1.
 - The temperature column is the cell block temperature, not the exact reaction temperature (Pt100 sensor in the anode cell block; the documentation says it contains occasional errors and irregularities).
+- The temperature is unreliable from about 8,076 to 9,759 h (first and last cold check-up reading: 8,075.9 and 9,759.2 h): readings of 24 to 31 °C while the voltage and HFR match the neighbouring loops, so a sensor error. Step 4 flags it by this time window, not by a list of loops.
 - Zero means "not recorded" in many cells (for example EIS columns during constant-current holds).
 
 ### Test routine
@@ -105,4 +106,6 @@ Read this file and DECISIONS.md at the start of every session.
 - Set up once: `python -m venv .venv`, activate it, then `pip install -r requirements.txt` and `pip install -e .`
 - After a fresh clone, rebuild the raw data file from its pieces: `python -m pemwe.get_data` (joins `data/raw_parts/` into `data/raw/`, checks the fingerprint)
 - Step 1, build the full table: `python -m pemwe.load` (about 15 s; writes `data/processed/ec.parquet`)
-- Run the tests: `python -m pytest` (the full-data tests are skipped until step 1 has been run)
+- Step 2, one reading per check-up step: `python -m pemwe.checkup` (a few seconds; writes `data/processed/checkup.parquet`)
+- Step 3, the voltage split: `python -m pemwe.split` (under 1 s; writes `data/processed/split.parquet`)
+- Run the tests: `python -m pytest` (each full-data test is skipped until the step it checks has been run)
