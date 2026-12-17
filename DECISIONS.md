@@ -27,6 +27,7 @@ Code that splits the cell voltage into resistance and catalyst parts, removes th
 | 2026-12-16 | Temperature is not near-constant (correction by Vadi, checked): at 3 A/cm², technique 3, cycle 2, before 13,600 h, the cell block runs from 69.4 to 80.6 °C (5th to 95th percentile), and 10 curves are at 23.7 to 31.3 °C. Step 3 stores T with each split; step 4 handles the temperature effect (E_rev changes by about −0.85 mV/K) and flags the cold curves. |
 | 2026-12-17 | Step 3b (fixes after the independent Codex review of 5325cac): (1) HFR = first negative-to-positive −Im(Z) crossing; a positive first point (artefact at 10 kHz, 66 sweeps) is skipped and flagged in first_point_positive. Effect before 13,600 h: catalyst part at most 0.091 mV (23 curves), matching Codex. |
 | 2026-12-17 | Step 3b fix 2: every reading and split gets available_at = the time of the last raw row of its hold and EIS labels, all pieces and sweeps (the cautious choice, approved by Vadi); for a split, the latest of its curve. t stays (time of the voltage hold). Every forecast cut-off is applied to available_at, never to t. A permanent no-peeking test cuts the raw rows before processing (76.25 h mid-sweep, 1,000, 2,000, 5,000, 13,600 h) and checks every reading and split with available_at < cut is identical. With the old t rule it fails at 76.25 h; at the planned cut-offs the old rule happened not to leak. Curve counts by available_at: 19 / 39 / 96 / 261 (unchanged). |
+| 2026-12-17 | Step 3b fix 3: a physical run = rows in file order with the same (tech, loop, cyc) and rising step numbers (new run where the label changes or the step goes down). An EIS from another run than its hold is not used (eis_other_run, 1 case: technique 5, loop 264). A split whose 11 readings come from more than one run gets no split ("mixed runs": technique 5, loop 264, cycles 0 and 1; cycle 1 also lacks its 3 A/cm² hold). 63 labels span more than one run (loop 45: 1, loop 97: 1, loop 264: 61); no hold piece or sweep spans two runs. Nothing before 13,600 h changes. |
 | Earlier | Scoring only up to 13,600 h. Cut-offs at 1,000, 2,000 and 5,000 h. No neural networks. Chemistry for cross-checks only. Datasets never mixed. Test rules fixed before any forecast (step 6). |
 
 ## Open
@@ -40,7 +41,7 @@ Code that splits the cell voltage into resistance and catalyst parts, removes th
 | 0 Set up the project | Done |
 | 1 Load the raw data file | Done: 10,152,317 rows, loops 0 to 409, 0.003 to 21,689.035 h, techniques 1 to 5 |
 | 2 Pick one reading per check-up step | Done (rebuilt from the handover): 71,959 readings from 2,402 curves; loop 0 1.9243 V, 122.70 mΩ·cm²; loop 1 1.9194 V, 120.26 mΩ·cm²; 28 tests pass |
-| 3b Fixes after the Codex review | In progress: fix 1 (HFR crossing) and fix 2 (available_at, no-peeking test) done |
+| 3b Fixes after the Codex review | In progress: fix 1 (HFR crossing), fix 2 (available_at, no-peeking test) and fix 3 (physical runs) done |
 | 3 Split the voltage | Done: 2,397 of 2,402 curves split (1,561 before 13,600 h). Loop 1: 1.9194 = 1.18 + 0.3607 + 0.3609 + 0.0178 V, Tafel 49.2 mV/dec. Loop 260: 2.0002 = 1.18 + 0.3912 + 0.4138 + 0.0152 V, Tafel 59.4 mV/dec. 39 tests pass |
 | 4 to 15 | Not started |
 
@@ -49,14 +50,14 @@ Code that splits the cell voltage into resistance and catalyst parts, removes th
 - Every normal check-up hold is exactly 30 rows, 1 s apart; the last 10 rows span 9 s in all 71,923 normal holds.
 - The wait before an EIS adds no rows to a hold; it falls between the hold and its EIS (laptop report; not re-checked in the rebuild).
 - 36 odd-length holds, all from interruptions and restarts: technique 5, loop 264 (13,772 to 13,777 h, outside the clean window): 13 with 60 rows and 17 with 90 rows, because cycle labels switch at almost every full hour; technique 3, loop 45: 10 rows (stopped at 2,344.35 h, power maintenance) and 33 rows (3 stray rows from the restart 5 h later); technique 3, loop 97: 33 rows (restart at 5,058.6 h, scheduled data extraction); 7 rows (technique 5, loop 67), 9 rows (technique 5, loop 325, 16,972 h bench transfer), 15 rows (technique 3, loop 330).
-- 4 readings have no HFR (1 before 13,600 h): 3 holds have no EIS at all, and 1 sweep never reaches zero. None is at 3 A/cm² before 13,600 h. (Before fix 1 of step 3b it was 70: 66 sweeps start with a single positive point at 10 kHz, then go negative and cross normally; the old rule gave them no HFR.)
+- 5 readings have no HFR (1 before 13,600 h): 3 holds have no EIS at all, 1 sweep never reaches zero, and 1 EIS comes from another run than its hold (technique 5, loop 264). None is at 3 A/cm² before 13,600 h. (Before fix 1 of step 3b it was 70: 66 sweeps start with a single positive point at 10 kHz, then go negative and cross normally; the old rule gave them no HFR.)
 - One EIS has no hold: technique 3, loop 229, cycle 0, step 41 (that curve only holds steps 42 to 58).
 - Rows with f = 0 inside EIS steps hold Re(Z) = 0 and −Im(Z) = −0.0; they are dropped before the HFR is read.
 
 ## Data notes (step 3)
 
-- 5 curves have no split: technique 3, loop 45, cycle 2 (one stray reading from the 2,344 h restart); technique 3, loop 229, cycle 0 (only steps 42 to 58); and 3 interrupted curves after 13,600 h (technique 3, loop 330, cycle 1; technique 5, loop 264, cycle 1; technique 5, loop 325, cycle 0), all missing the 3 A/cm² hold.
-- No curve needs a filled low-step HFR since fix 1 of step 3b (before it: 64 curves, 23 before 13,600 h). The fill rule stays as a safeguard.
+- 6 curves have no split (2,396 of 2,402 split): technique 3, loop 45, cycle 2 (one stray reading from the 2,344 h restart); technique 3, loop 229, cycle 0 (only steps 42 to 58); 3 interrupted curves after 13,600 h (technique 3, loop 330, cycle 1; technique 5, loop 264, cycle 1; technique 5, loop 325, cycle 0), all missing the 3 A/cm² hold; and technique 5, loop 264, cycle 0 (mixed runs).
+- Since step 3b only one curve needs a filled low-step HFR: technique 5, loop 264, cycle 1 (its EIS came from another run), which has no split anyway (before step 3b: 64 curves, 23 before 13,600 h). The fill rule stays as a safeguard.
 - Tafel fit quality (R²): median 0.9988, 1st percentile 0.9918, lowest 0.872 (technique 5, loop 98, cycle 0, 5,133 h, shortly after the 5,057 h data extraction restart).
 - Cold curves at 3 A/cm², technique 3, cycle 2: loops 158 to 162 (8,232 to 8,438 h, 23.7 to 28.2 °C) and loops 184 to 188 (9,550 to 9,759 h, 29.5 to 31.3 °C; ends just before the 9,764 h potentiostat failure). Real or sensor error: to check in step 4.
 

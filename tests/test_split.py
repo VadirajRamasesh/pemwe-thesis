@@ -26,6 +26,7 @@ def curve(a=0.30, b=0.05, hfr=None, rest=0.020, noise=None, drop_steps=(), tech=
         "t": 100.0 + np.arange(30) / 60, "i": I_SET, "V": V, "T": 80.0, "HFR": hfr,
     })
     df["available_at"] = df["t"] + 2 / 60  # each EIS ends about 2 min after its voltage reading
+    df["run"] = 0  # one physical run
     return df[~df["step"].isin(drop_steps)]
 
 
@@ -91,6 +92,15 @@ def test_missing_low_hold_gives_no_split():
     assert np.isnan(r["tafel_mV_dec"])
 
 
+def test_mixed_runs_gives_no_split():
+    df = curve()
+    df.loc[df["step"] == 58, "run"] = 1  # the 3 A/cm² reading comes from another physical run
+    r = split.split_curves(df).iloc[0]
+    assert r["reason"] == "mixed runs"
+    assert r["n_runs"] == 2
+    assert np.isnan(r["catalyst"])
+
+
 # ---------- full data (skipped until `python -m pemwe.split` has been run) ----------
 
 needs_full = pytest.mark.skipif(not config.SPLIT_PARQUET.exists(), reason="run `python -m pemwe.split` first")
@@ -128,10 +138,12 @@ def test_full_parts_add_up(full):
 def test_full_counts(full):
     """Locks in the counts found in the first full run, so a later change can't alter them unnoticed."""
     assert len(full) == 2402
-    assert int((full["reason"] == "ok").sum()) == 2397
+    assert int((full["reason"] == "ok").sum()) == 2396
     assert full.loc[full["reason"] != "ok", "reason"].value_counts().to_dict() == {
-        "missing 3 A/cm2 hold": 4, "missing low-step hold": 1,
+        "missing 3 A/cm2 hold": 4, "missing low-step hold": 1, "mixed runs": 1,
     }
+    # 2 curves mix runs (technique 5, loop 264, cycles 0 and 1); cycle 1 also misses its 3 A/cm² hold.
+    assert int((full["n_runs"] > 1).sum()) == 2
 
 
 @needs_full

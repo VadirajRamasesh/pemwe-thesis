@@ -10,6 +10,8 @@ Rules:
   and flagged. The EIS at step s belongs to the hold at step s - 1.
 - If one label (tech, loop, cyc, step) holds more than one run (restarts, relabelled runs), the longest piece is
   used. The other pieces are kept out of the reading but counted in the flag columns.
+- A physical run is a stretch of rows in file order with the same (tech, loop, cyc) and rising step numbers.
+  An EIS from another run than its hold is not used (eis_other_run); this happens where labels repeat (loop 264).
 - available_at = the time of the last raw row under the hold's label or its EIS's label (all pieces and sweeps):
   only from then on is the reading final. Every forecast cut-off is applied to available_at, never to t.
 """
@@ -29,6 +31,13 @@ def load_checkups(path=config.EC_PARQUET) -> pd.DataFrame:
     return df.astype({c: "float64" for c in ["i", "V", "f", "ReZ", "neg_ImZ", "T"]})
 
 
+def physical_runs(df: pd.DataFrame) -> pd.Series:
+    """Number the physical runs in file order: a new run starts where (tech, loop, cyc) changes or the step goes down."""
+    label_change = df[["tech", "loop", "cyc"]].diff().abs().sum(axis=1) > 0
+    step_down = df["step"].diff() < 0
+    return (label_change | step_down).cumsum()
+
+
 def pick_longest(df: pd.DataFrame, part: str, size_name: str) -> pd.DataFrame:
     """Keep only the longest piece of each label (the later one on a tie); add its row count as size_name."""
     sizes = df.groupby(KEYS + [part]).size().rename(size_name).reset_index()
@@ -38,6 +47,7 @@ def pick_longest(df: pd.DataFrame, part: str, size_name: str) -> pd.DataFrame:
 
 def hold_readings(df: pd.DataFrame) -> pd.DataFrame:
     """One row per hold: means of the last 10 rows of its longest piece, plus flag columns."""
+    df = df.assign(run=physical_runs(df).to_numpy())  # needs all check-up rows, in file order
     hold = df[df["step"] % 2 == 0].copy()
     hold["new_piece"] = hold.groupby(KEYS)["t"].diff() * 3600 > PIECE_GAP_S
     hold["piece"] = hold.groupby(KEYS)["new_piece"].cumsum()
@@ -48,6 +58,7 @@ def hold_readings(df: pd.DataFrame) -> pd.DataFrame:
         i=("i", "mean"),
         V=("V", "mean"),
         T=("T", "median"),
+        run=("run", "first"),
         n_tail=("t", "size"),
         t_first=("t", "min"),
         t_last=("t", "max"),
@@ -66,6 +77,7 @@ def hfr_readings(df: pd.DataFrame) -> pd.DataFrame:
 
     The step number is moved back by one, so each EIS lines up with the hold it follows.
     """
+    df = df.assign(run=physical_runs(df).to_numpy())  # needs all check-up rows, in file order
     eis = df[(df["step"] % 2 == 1) & (df["f"] > 0)].copy()
     eis["new_sweep"] = eis.groupby(KEYS)["f"].diff() > 0
     eis["sweep"] = eis.groupby(KEYS)["new_sweep"].cumsum()
@@ -79,6 +91,7 @@ def hfr_readings(df: pd.DataFrame) -> pd.DataFrame:
     out = sw.groupby(KEYS).agg(n_eis_points=("n_eis_points", "first"))
     out["n_eis_sweeps"] = eis.groupby(KEYS)["sweep"].nunique()
     out["first_point_positive"] = g["neg_ImZ"].first() >= 0
+    out["run_eis"] = g["run"].first()
     out["eis_end"] = df[df["step"] % 2 == 1].groupby(KEYS)["t"].max()  # last row of the label, f = 0 rows included
     out["HFR"] = hfr_ohm * config.CELL_AREA_CM2 * 1000
     out["f_cross"] = first["prev_f"] + w * (first["f"] - first["prev_f"])
@@ -92,6 +105,8 @@ def join_readings(holds: pd.DataFrame, hfr: pd.DataFrame) -> pd.DataFrame:
     out = holds.merge(hfr, on=KEYS, how="left")
     out.insert(4, "i_set", np.asarray(config.I_SET)[out["step"] // 2])
     out.insert(out.columns.get_loc("t") + 1, "available_at", out[["hold_end", "eis_end"]].max(axis=1))
+    out["eis_other_run"] = out["run_eis"].notna() & (out["run_eis"] != out["run"])
+    out.loc[out["eis_other_run"], ["HFR", "f_cross"]] = np.nan  # an EIS from another run is not this hold's
     return out.drop(columns=["hold_end", "eis_end"]).reset_index(drop=True)
 
 
@@ -114,6 +129,7 @@ def main() -> None:
         f"{int((no_hfr & clean & (out['i_set'] == 3.0)).sum())} at 3 A/cm2 before {config.T_CLEAN_MAX_H:,} h)"
     )
     print(f"Sweeps with a positive first point (skipped): {int(out['first_point_positive'].sum())}")
+    print(f"EIS from another run than its hold (HFR not used): {int(out['eis_other_run'].sum())}")
     print(f"EIS without a hold: {len(no_hold)}")
     if len(no_hold):
         print(no_hold[KEYS].to_string(index=False))

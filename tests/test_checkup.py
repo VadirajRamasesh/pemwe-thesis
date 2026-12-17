@@ -118,6 +118,17 @@ def test_join():
     assert out.loc[0, "i_set"] == 3.0
     assert out.loc[0, "HFR"] == pytest.approx(126.0)
     assert list(out.columns[:5]) == ["tech", "loop", "cyc", "step", "i_set"]
+    assert not out.loc[0, "eis_other_run"]
+
+
+def test_eis_from_another_run_is_not_used():
+    # As in loop 264: rows of another cycle come between a hold and the EIS with its label.
+    df = pd.concat([hold(1.0, 30, cyc=2), hold(1.01, 30, step=0, cyc=1), sweep(1.02, F, RE, IM, cyc=2)])
+    out = checkup.join_readings(checkup.hold_readings(df), checkup.hfr_readings(df))
+    r = out[(out["cyc"] == 2) & (out["step"] == 58)].iloc[0]
+    assert r["eis_other_run"]
+    assert r["run"] != r["run_eis"]
+    assert np.isnan(r["HFR"])
 
 
 def test_available_at():
@@ -182,5 +193,7 @@ def test_full_reading_count(full):
 
 @needs_full
 def test_full_missing_hfr_count(full):
-    # 3 holds with no EIS and 1 sweep that never reaches zero (70 before step 3b fixed the crossing rule)
-    assert int(full["HFR"].isna().sum()) == 4
+    # 3 holds with no EIS, 1 sweep that never reaches zero, 1 EIS from another run (loop 264).
+    # (70 before step 3b fixed the crossing rule.)
+    assert int(full["HFR"].isna().sum()) == 5
+    assert int(full["eis_other_run"].sum()) == 1

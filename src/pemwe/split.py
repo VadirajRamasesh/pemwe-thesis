@@ -12,6 +12,7 @@ Method, one row per check-up curve (tech, loop, cyc); each split uses only the r
 - catalyst part = the line at log10(i) of the 3 A/cm² step.
 - resistance part = i x HFR at the 3 A/cm² step.
 - rest (bubbles and rest) = V - fixed - resistance - catalyst.
+- No split if the 11 readings used (10 low steps and 3 A/cm²) come from more than one physical run ("mixed runs").
 - available_at = the latest available_at of all readings of the curve: the split is final only from then on.
   Every forecast cut-off is applied to available_at, never to t (t is the time of the 3 A/cm² voltage hold).
 """
@@ -69,11 +70,14 @@ def split_curves(readings: pd.DataFrame) -> pd.DataFrame:
     top = readings[readings["i_set"] == SPLIT_I_SET].set_index(CURVE)[["t", "T", "i", "V", "HFR"]]
     low = fill_low_hfr(readings[readings["i_set"] <= config.TAFEL_I_SET_MAX + 1e-9])
     fit = tafel_fit(low)
-    out = curves.join(top).join(fit)
-    counts = ["n_low", "n_hfr_filled", "n_low_hfr_used"]
+    inputs = readings[(readings["i_set"] <= config.TAFEL_I_SET_MAX + 1e-9) | (readings["i_set"] == SPLIT_I_SET)]
+    n_runs = inputs.groupby(CURVE)["run"].nunique().rename("n_runs")
+    out = curves.join(top).join(fit).join(n_runs)
+    counts = ["n_low", "n_hfr_filled", "n_low_hfr_used", "n_runs"]
     out[counts] = out[counts].fillna(0).astype(int)  # a curve with no low steps at all gets 0, not empty
 
     out["reason"] = "ok"
+    out.loc[out["n_runs"] > 1, "reason"] = "mixed runs"
     out.loc[out["n_low_hfr_used"] < N_LOW, "reason"] = "missing low-step HFR"
     out.loc[out["n_low"] < N_LOW, "reason"] = "missing low-step hold"
     out.loc[out["HFR"].isna(), "reason"] = "missing 3 A/cm2 HFR"
