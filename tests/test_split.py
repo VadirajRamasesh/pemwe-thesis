@@ -127,6 +127,39 @@ def test_non_finite_result_gives_no_split():
     assert np.isnan(r["rest"])
 
 
+def check_up(noise=(None, None, None), drop_cycle=None):
+    """Three made-up curves (cycles 0 to 2) of one check-up; cycle k starts k hours later."""
+    parts = []
+    for cyc in range(3):
+        if cyc == drop_cycle:
+            continue
+        df = curve(noise=noise[cyc], cyc=cyc)
+        df["t"] += cyc
+        df["available_at"] += cyc
+        parts.append(df)
+    return pd.concat(parts, ignore_index=True)
+
+
+def test_three_cycle_split_averages_the_cycles():
+    n = np.random.default_rng(2).normal(0, 0.003, 10)
+    r = check_up(noise=(n, -n, None))  # the noise cancels in the mean of the three cycles
+    s = split.split_curves(r)
+    s3 = split.three_cycle_split(r, s).set_index("cyc")
+    exact = 0.30 + 0.05 * np.log10(3.0)
+    assert s3["catalyst_3c"].tolist() == pytest.approx([exact] * 3)
+    assert s3["tafel_mV_dec_3c"].tolist() == pytest.approx([50.0] * 3)
+    per_curve = s.set_index("cyc")
+    assert abs(per_curve.loc[0, "catalyst"] - exact) > 1e-4  # the single noisy curves miss it
+    both = per_curve.join(s3[["catalyst_3c", "rest_3c"]])
+    assert np.allclose(both["catalyst_3c"] + both["rest_3c"], both["catalyst"] + both["rest"])
+    assert (s3["available_at"] == per_curve["available_at"].max()).all()  # final only once cycle 2 is
+
+
+def test_three_cycle_split_needs_all_three_cycles():
+    r = check_up(drop_cycle=2)
+    assert len(split.three_cycle_split(r, split.split_curves(r))) == 0
+
+
 # ---------- full data (skipped until `python -m pemwe.split` has been run) ----------
 
 needs_full = pytest.mark.skipif(not config.SPLIT_PARQUET.exists(), reason="run `python -m pemwe.split` first")
@@ -176,3 +209,12 @@ def test_full_counts(full):
 def test_full_temperature_stored(full):
     ok = full[full["reason"] == "ok"]
     assert ok["T"].notna().all()
+
+
+@needs_full
+def test_full_three_cycle_split():
+    s3 = pd.read_parquet(config.SPLIT_3C_PARQUET)
+    s = pd.read_parquet(config.SPLIT_PARQUET).merge(s3, on=split.CURVE, suffixes=("", "_3c"))
+    assert len(s3) == 2_391 and s3.groupby(["tech", "loop"]).ngroups == 797  # of 2,396 split curves
+    assert np.allclose(s["catalyst_3c"] + s["rest_3c"], s["catalyst"] + s["rest"])
+    assert (s["available_at_3c"] >= s["available_at"]).all()

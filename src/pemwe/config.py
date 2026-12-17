@@ -39,6 +39,8 @@ TAFEL_I_SET_MAX = 0.1
 
 # Output of step 3: one voltage split per check-up curve.
 SPLIT_PARQUET = PROCESSED_DIR / "split.parquet"
+# Catalyst part from a Tafel line fitted on the mean of the three cycles of each check-up (added after step 4d).
+SPLIT_3C_PARQUET = PROCESSED_DIR / "split_3c.parquet"
 
 # Documented events (dataset documentation, Table 3, as listed in CLAUDE.md): time (h), duration (h) if given, what.
 EVENTS = [

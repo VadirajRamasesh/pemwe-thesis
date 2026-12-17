@@ -112,7 +112,7 @@ Read this file and DECISIONS.md at the start of every session.
 - After a fresh clone, rebuild the raw data file from its pieces: `python -m pemwe.get_data` (joins `data/raw_parts/` into `data/raw/`, checks the fingerprint)
 - Step 1, build the full table: `python -m pemwe.load` (about 15 s; writes `data/processed/ec.parquet`)
 - Step 2, one reading per check-up step: `python -m pemwe.checkup` (a few seconds; writes `data/processed/checkup.parquet`)
-- Step 3, the voltage split: `python -m pemwe.split` (under 1 s; writes `data/processed/split.parquet`)
+- Step 3, the voltage split: `python -m pemwe.split` (under 1 s; writes `data/processed/split.parquet`, and `split_3c.parquet` with the three-cycle catalyst part)
 - Step 4a and 4b, clean window, event and temperature flags: `python -m pemwe.flags` (about 1 s; writes `data/processed/curves.parquet` and `events.parquet`)
 - Step 4c, the temperature effect: `python -m pemwe.temperature` (under 1 s; writes `data/processed/curves_t.parquet`, `t_slopes.parquet` and `curves_80.parquet`)
 - Run the tests: `python -m pytest` (each full-data test is skipped until the step it checks has been run)

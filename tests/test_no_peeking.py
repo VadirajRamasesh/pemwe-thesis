@@ -1,7 +1,7 @@
 """No-peeking test (steps 3b and 4c): nothing may depend on data after its available_at or its cut-off.
 
 For each cut-off c, the raw check-up rows are cut at t < c BEFORE processing, and steps 2 and 3 are run on what
-is left. Every full-data reading and split with available_at < c must come out exactly the same. This must hold
+is left. Every full-data reading, split and three-cycle split with available_at < c must come out exactly the same. This must hold
 for every cut-off the forecasts use, and also for a cut-off in the middle of an EIS sweep (76.25 h: loop 1's
 3 A/cm² sweep runs from about 76.24 to 76.32 h).
 
@@ -21,7 +21,8 @@ needs_full = pytest.mark.skipif(not config.EC_PARQUET.exists(), reason="run `pyt
 
 def steps_2_and_3(raw):
     readings = checkup.join_readings(checkup.hold_readings(raw), checkup.hfr_readings(raw))
-    return readings, split.split_curves(readings)
+    splits = split.split_curves(readings)
+    return readings, splits, split.three_cycle_split(readings, splits)
 
 
 @pytest.fixture(scope="module")
@@ -37,8 +38,9 @@ def full(raw):
 @needs_full
 @pytest.mark.parametrize("cut", CUTS)
 def test_no_peeking(raw, full, cut):
-    cut_readings, cut_splits = steps_2_and_3(raw[raw["t"] < cut])
-    for full_table, cut_table, keys in [(full[0], cut_readings, checkup.KEYS), (full[1], cut_splits, split.CURVE)]:
+    cut_readings, cut_splits, cut_3c = steps_2_and_3(raw[raw["t"] < cut])
+    for full_table, cut_table, keys in [(full[0], cut_readings, checkup.KEYS), (full[1], cut_splits, split.CURVE),
+                                        (full[2], cut_3c, split.CURVE)]:
         expected = full_table[full_table["available_at"] < cut].set_index(keys).sort_index()
         got = cut_table.set_index(keys).reindex(expected.index)
         assert len(expected) > 0
@@ -50,7 +52,7 @@ def raw_t():
     return pd.read_parquet(config.EC_PARQUET, columns=["t"])["t"]
 
 
-def steps_4_to_4c(raw, raw_t, readings, splits):
+def steps_4_to_4c(raw, raw_t, readings, splits, _three_cycle=None):
     curves, _ = flags.build_curves(raw_t, raw, readings, splits)
     return temperature.build(readings, curves)
 

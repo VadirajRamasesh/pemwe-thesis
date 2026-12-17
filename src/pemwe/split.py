@@ -17,6 +17,13 @@ Method, one row per check-up curve (tech, loop, cyc); each split uses only the r
   result is finite. Otherwise the reason is stored and the parts are left empty.
 - available_at = the latest available_at of all readings of the curve: the split is final only from then on.
   Every forecast cut-off is applied to available_at, never to t (t is the time of the 3 A/cm² voltage hold).
+
+Three-cycle catalyst part (Vadi, after step 4d; written to split_3c.parquet, the per-curve split stays):
+- For each check-up (tech, loop) whose three curves (cycles 0 to 2) are all split: the low-step catalyst voltage
+  and log10(i) are averaged over the three cycles, step by step, and one Tafel line is fitted to the 10 means.
+- catalyst_3c = that line at log10(i) of each curve's own 3 A/cm² step; rest_3c = V - 1.18 - resistance -
+  catalyst_3c, so catalyst_3c + rest_3c = catalyst + rest for every curve.
+- available_at = the latest available_at of the three curves: the values are final only once all three are.
 """
 import numpy as np
 import pandas as pd
@@ -115,10 +122,42 @@ def split_curves(readings: pd.DataFrame, e_rev: str | None = None) -> pd.DataFra
     return out.drop(columns=["n_low_V", "n_low_pos_i", "n_low_hfr"]).reset_index()
 
 
+CHECKUP = ["tech", "loop"]  # one check-up: three curves (cycles 0 to 2) of one technique in one loop
+
+
+def three_cycle_split(readings: pd.DataFrame, splits: pd.DataFrame) -> pd.DataFrame:
+    """One row per split curve whose check-up has all three cycles split: the three-cycle catalyst part.
+
+    Columns: tech, loop, cyc, available_at (of the check-up), catalyst_3c, rest_3c, tafel_mV_dec_3c, r2_3c.
+    """
+    ok = splits[splits["reason"] == "ok"]
+    n_cyc = ok.groupby(CHECKUP)["cyc"].nunique()
+    full = ok[ok.set_index(CHECKUP).index.isin(n_cyc[n_cyc == 3].index)]
+    low = fill_low_hfr(readings[readings["i_set"] <= config.TAFEL_I_SET_MAX + 1e-9]).merge(full[CURVE], on=CURVE)
+    low["x"] = np.log10(low["i"])
+    low["y"] = low["V"] - low["i"] * low["HFR_used"] / 1000 - config.E_REV_V
+    m = low.groupby(CHECKUP + ["step"])[["x", "y"]].mean()
+    g = m.groupby(CHECKUP)
+    dx, dy = m["x"] - g["x"].transform("mean"), m["y"] - g["y"].transform("mean")
+    sums = pd.DataFrame({"sxy": dx * dy, "sxx": dx * dx, "syy": dy * dy}).groupby(CHECKUP).sum()
+    fit = pd.DataFrame({"b3": sums["sxy"] / sums["sxx"]})
+    fit["a3"] = g["y"].mean() - fit["b3"] * g["x"].mean()
+    fit["r2_3c"] = sums["sxy"] ** 2 / (sums["sxx"] * sums["syy"])
+    out = full[CURVE + ["i", "V", "resistance"]].join(fit, on=CHECKUP)
+    out.insert(3, "available_at", full.groupby(CHECKUP)["available_at"].transform("max"))
+    out["catalyst_3c"] = out["a3"] + out["b3"] * np.log10(out["i"])
+    out["rest_3c"] = out["V"] - config.E_REV_V - out["resistance"] - out["catalyst_3c"]
+    out["tafel_mV_dec_3c"] = out["b3"] * 1000
+    return out.drop(columns=["i", "V", "resistance", "a3", "b3"]).reset_index(drop=True)
+
+
 def main() -> None:
     print(f"Reading {config.CHECKUP_PARQUET.name} ...")
-    out = split_curves(pd.read_parquet(config.CHECKUP_PARQUET))
+    readings = pd.read_parquet(config.CHECKUP_PARQUET)
+    out = split_curves(readings)
     out.to_parquet(config.SPLIT_PARQUET, index=False)
+    s3 = three_cycle_split(readings, out)
+    s3.to_parquet(config.SPLIT_3C_PARQUET, index=False)
 
     ok = out["reason"] == "ok"
     clean = out["t"] < config.T_CLEAN_MAX_H
@@ -129,7 +168,8 @@ def main() -> None:
     cols = ["loop", "t", "T", "V", "fixed", "resistance", "catalyst", "rest", "tafel_mV_dec", "r2"]
     print("Technique 3, cycle 2, 3 A/cm2:")
     print(ref[cols].round(4).to_string(index=False))
-    print(f"Saved: {config.SPLIT_PARQUET}")
+    print(f"Three-cycle catalyst part: {len(s3):,} curves in {s3.groupby(CHECKUP).ngroups:,} check-ups with all three cycles split")
+    print(f"Saved: {config.SPLIT_PARQUET} and {config.SPLIT_3C_PARQUET.name}")
 
 
 if __name__ == "__main__":
