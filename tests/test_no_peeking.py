@@ -13,14 +13,24 @@ must come out exactly the same as from the full data.
 No check-up spans a forecast cut-off, so the three-cycle rule (a value is final only once cycle 2 is) is also
 tested at an extra cut-off inside a check-up: 3,024 h, in cycle 2 of technique 5, loop 57 (3,023.21 to
 3,024.75 h, its 3 A/cm² hold at 3,024.67 h), when cycles 0 and 1 are final (step 3 and steps 4c to 5).
+
+Step 5b: every comparison runs both ways (the cut run may hold no row that the full data does not have before
+the cut-off, and none may be missing), and four stress cut-offs from the Codex review are regression cases, for
+steps 2 to 3 and 4c to 5: 76.28 h (loop 1's 3 A/cm² sweep still running), 2,345 h (inside the 2,344 h power
+maintenance gap: an open gap), 5,050 h (before the 5,057 h extraction is documented; loop 97 cycle 0 later has a
+restart stub) and 5,058 h (5,057 h documented, its gap not yet 0.5 h long: pending). The event flags in curves_t
+are hindsight and are not compared; the flags as known at the cut-off are, in curves_80 and forecast_input.
 """
+import numpy as np
 import pandas as pd
 import pytest
 
 from pemwe import checkup, config, flags, recovery, split, temperature
 
 INSIDE_CHECKUP_H = 3_024.0  # cycle 2 of technique 5, loop 57 (see the module docstring)
-CUTS = [76.25, 1000, 2000, INSIDE_CHECKUP_H, 5000, config.T_CLEAN_MAX_H]
+STRESS_CUTS = [76.28, 2_345, 5_050, 5_058]  # step 5b: the Codex review's regression cases
+CUTS = [76.25, 1000, 2000, INSIDE_CHECKUP_H, 5000, config.T_CLEAN_MAX_H] + STRESS_CUTS
+HINDSIGHT = ["event_overlap", "first_after_event", "event"]  # curves_t: final flags, not as known at the cut-off
 
 needs_full = pytest.mark.skipif(not config.EC_PARQUET.exists(), reason="run `python -m pemwe.load` first")
 
@@ -47,10 +57,17 @@ def test_no_peeking(raw, raw_t, full, cut):
     cut_readings, cut_splits, cut_3c = steps_2_and_3(raw[raw["t"] < cut], raw_t[raw_t < cut])
     for full_table, cut_table, keys in [(full[0], cut_readings, checkup.KEYS), (full[1], cut_splits, split.CURVE),
                                         (full[2], cut_3c, split.CURVE)]:
-        expected = full_table[full_table["available_at"] < cut].set_index(keys).sort_index()
-        got = cut_table.set_index(keys).reindex(expected.index)
-        assert len(expected) > 0
-        pd.testing.assert_frame_equal(got, expected, check_dtype=False)
+        same_both_ways(cut_table, full_table[full_table["available_at"] < cut], keys)
+
+
+def same_both_ways(got: pd.DataFrame, expected: pd.DataFrame, keys) -> None:
+    """The same rows (keys) both ways, and the same values."""
+    got, expected = got.set_index(keys).sort_index(), expected.set_index(keys).sort_index()
+    assert len(expected) > 0
+    assert got.index.equals(expected.index), (
+        f"only in the cut run: {list(got.index.difference(expected.index))[:5]}; "
+        f"only in the full data: {list(expected.index.difference(got.index))[:5]}")
+    pd.testing.assert_frame_equal(got, expected, check_dtype=False)
 
 
 @pytest.fixture(scope="module")
@@ -79,10 +96,8 @@ def test_no_peeking_temperature_and_recovery(raw, raw_t, full_4c, cut):
 def compare_4_to_5(got_tables, full_tables, cut):
     curves_t, slopes, curves_80, r_hat, forecast_input = got_tables
     full_curves_t, full_slopes, full_curves_80, full_r_hat, full_forecast_input = full_tables
-    expected = full_curves_t[full_curves_t["available_at"] < cut].set_index(split.CURVE).sort_index()
-    got = curves_t.set_index(split.CURVE).reindex(expected.index)
-    assert len(expected) > 0
-    pd.testing.assert_frame_equal(got, expected, check_dtype=False)
+    same_both_ways(curves_t.drop(columns=HINDSIGHT),
+                   full_curves_t[full_curves_t["available_at"] < cut].drop(columns=HINDSIGHT), split.CURVE)
     for got_table, full_table in [(slopes, full_slopes), (curves_80, full_curves_80), (r_hat, full_r_hat),
                                   (forecast_input, full_forecast_input)]:
         mine = full_table[full_table["cutoff_h"] == cut].reset_index(drop=True)
@@ -110,6 +125,34 @@ def test_no_peeking_inside_a_check_up(raw, raw_t, full, monkeypatch):
     fin = full_tables[4]
     f = fin[(fin["cutoff_h"] == cut) & (fin["tech"] == 5) & (fin["loop"] == 57)]
     assert sorted(f["cyc"]) == [0, 1] and f[["catalyst_3c", "rest_3c", "available_at_3c"]].isna().all().all()
+
+
+def events_at(raw_t, cut):
+    t = raw_t[raw_t < cut]
+    return flags.match_events(config.EVENTS, flags.data_gaps(t, cut), config.EVENT_RAW_INTERVALS_H, cut)
+
+
+@needs_full
+@pytest.mark.parametrize("cut", STRESS_CUTS)
+def test_no_peeking_stress_cut_offs(raw, raw_t, full, monkeypatch, cut):
+    """Step 5b: the review's stress cut-offs, steps 4c to 5 (steps 2 and 3 are in test_no_peeking)."""
+    cut_raw, cut_t = raw[raw["t"] < cut], raw_t[raw_t < cut]
+    cut_23 = steps_2_and_3(cut_raw, cut_t)
+    # each cut-off exercises what it is there for
+    ev = events_at(raw_t, cut).set_index("documented_h")
+    if cut == 76.28:
+        r = cut_23[0]
+        assert r[(r["tech"] == 3) & (r["loop"] == 1) & (r["cyc"] == 2) & (r["step"] == 58)].empty  # sweep running
+    elif cut == 2_345:
+        assert ev.loc[2_344, "interval_from"] == "open data gap" and np.isnan(ev.loc[2_344, "end"])
+    elif cut == 5_050:
+        assert 5_057 not in ev.index  # not documented yet
+        r = cut_23[0]
+        assert len(r[(r["tech"] == 3) & (r["loop"] == 97) & (r["cyc"] == 0)]) == 30  # final, despite the later stub
+    elif cut == 5_058:
+        assert ev.loc[5_057, "interval_from"] == "pending"
+    monkeypatch.setattr(config, "CUTOFFS_H", [cut])  # steps 4c and 5 then run at this cut-off (and 13,600 h)
+    compare_4_to_5(steps_4_to_5(cut_raw, cut_t, *cut_23), steps_4_to_5(raw, raw_t, *full), cut)
 
 
 @needs_full

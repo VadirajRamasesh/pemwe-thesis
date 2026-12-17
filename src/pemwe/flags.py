@@ -78,7 +78,8 @@ def match_events(events, gaps: pd.DataFrame, raw_intervals=None, cutoff_h=None) 
             "gap_start": gap_start, "gap_end": gap_end, "start": float(start), "end": float(end),
             "interval_from": source,
         })
-    return pd.DataFrame(rows)
+    columns = ["label", "documented_h", "duration_h", "gap_start", "gap_end", "start", "end", "interval_from"]
+    return pd.DataFrame(rows, columns=columns)  # with its columns even when no event is known yet
 
 
 def flag_curves(curves: pd.DataFrame, events: pd.DataFrame) -> pd.DataFrame:

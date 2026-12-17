@@ -27,7 +27,9 @@ def curve(a=0.30, b=0.05, hfr=None, rest=0.020, noise=None, drop_steps=(), tech=
     })
     df["available_at"] = df["t"] + 2 / 60  # each EIS ends about 2 min after its voltage reading
     df["run"] = 0  # one physical run
-    return df[~df["step"].isin(drop_steps)]
+    df = df[~df["step"].isin(drop_steps)].copy()
+    df["run_over"] = df["step"] == df["step"].max()  # the run ends after the curve's last reading
+    return df
 
 
 # ---------- small made-up curves ----------
@@ -97,6 +99,7 @@ def test_missing_low_hold_gives_no_split():
 def test_mixed_runs_gives_no_split():
     df = curve()
     df.loc[df["step"] == 58, "run"] = 1  # the 3 A/cm² reading comes from another physical run
+    df.loc[df["step"] == 56, "run_over"] = True  # the first run ends after step 56
     r = split.split_curves(df).iloc[0]
     assert r["reason"] == "mixed runs"
     assert r["n_runs"] == 2
@@ -125,6 +128,15 @@ def test_non_finite_result_gives_no_split():
     r = split.split_curves(df).iloc[0]
     assert r["reason"] == "non-finite result"
     assert np.isnan(r["rest"])
+
+
+def test_curve_waits_for_its_run_to_end():
+    """Step 5b: while its run goes on (a cut-off inside the curve), a curve is left out, not reported unsplit."""
+    df = curve(drop_steps=range(30, 60, 2))  # the readings so far: steps 0 to 28
+    df["run_over"] = False
+    assert len(split.split_curves(df)) == 0
+    df.loc[df["step"] == 28, "run_over"] = True  # the run did end there (e.g. cut by a data gap)
+    assert split.split_curves(df).iloc[0]["reason"] == "missing 3 A/cm2 hold"
 
 
 def test_missing_e_rev_gives_no_split():

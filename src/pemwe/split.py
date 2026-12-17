@@ -16,6 +16,7 @@ Method, one row per check-up curve (tech, loop, cyc); each split uses only the r
   3 A/cm² reading has finite V, i > 0 and finite HFR, the 11 readings come from one physical run, and every
   result is finite. Otherwise the reason is stored and the parts are left empty.
 - available_at = the latest available_at of all readings of the curve: the split is final only from then on.
+  A curve is split only once every physical run it comes from is over (readings' run_over, step 5b).
   Every forecast cut-off is applied to available_at, never to t (t is the time of the 3 A/cm² voltage hold).
 
 Three-cycle catalyst part (Vadi, after step 4d; written to split_3c.parquet, the per-curve split stays):
@@ -80,6 +81,9 @@ def split_curves(readings: pd.DataFrame, e_rev: str | None = None) -> pd.DataFra
     part is the value at the 3 A/cm² step. Without it, the constant config.E_REV_V (step 3).
     """
     curves = readings.groupby(CURVE).agg(n_readings=("step", "size"), available_at=("available_at", "max"))
+    # step 5b: a curve is final only once every physical run it comes from is over; until then it is left out
+    over = readings.groupby(CURVE + ["run"])["run_over"].any().groupby(level=CURVE).all()
+    curves = curves[over.reindex(curves.index).fillna(False).astype(bool)]
     top = readings[readings["i_set"] == SPLIT_I_SET].set_index(CURVE)[["t", "T", "i", "V", "HFR"] + ([e_rev] if e_rev else [])]
     low = fill_low_hfr(readings[readings["i_set"] <= config.TAFEL_I_SET_MAX + 1e-9])
     low["has_V"] = np.isfinite(low["V"])

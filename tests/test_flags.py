@@ -41,7 +41,8 @@ def test_match_events_at_a_cut_off():
     """Step 5b: as known at a cut-off, from rows before it only."""
     ev = [(100, None, "a")]
     # documented after the cut-off: not known yet
-    assert len(flags.match_events(ev, flags.data_gaps(rows_until(99.0), 99.5), cutoff_h=99.5)) == 0
+    none_yet = flags.match_events(ev, flags.data_gaps(rows_until(99.0), 99.5), cutoff_h=99.5)
+    assert len(none_yet) == 0 and "documented_h" in none_yet.columns
     # no gap yet, within 30 h after the documented time: pending, no interval
     e = flags.match_events(ev, flags.data_gaps(rows_until(110.0), 110.0), cutoff_h=110.0).iloc[0]
     assert e["interval_from"] == "pending" and np.isnan(e["start"]) and np.isnan(e["end"])

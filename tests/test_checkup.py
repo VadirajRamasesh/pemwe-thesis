@@ -160,6 +160,16 @@ def test_first_run_wins():
     assert r["n_hold_rows"] == 30 and not r["odd_hold"]
 
 
+def test_run_over():
+    """Step 5b: run_over marks the reading after which the next raw row belongs to another run."""
+    df = pd.concat([hold(1.0, 30, step=56), sweep(1.01, F, RE, IM, step=57), hold(1.02, 30), sweep(1.03, F, RE, IM),
+                    hold(2.0, 30, step=0, cyc=0)])  # then the next curve starts: another run
+    out = checkup.join_readings(checkup.hold_readings(df), checkup.hfr_readings(df)).set_index(["cyc", "step"])
+    assert not out.loc[(2, 56), "run_over"]  # the run goes on with step 58
+    assert out.loc[(2, 58), "run_over"]  # the curve's last reading: the run ends here
+    assert out.loc[(2, 58), "available_at"] == pytest.approx(2.0)
+
+
 def test_wait_s():
     df = pd.concat([hold(1.0, 30), sweep(1.01, F, RE, IM), hold(2.0, 30, loop=1)])
     out = checkup.join_readings(checkup.hold_readings(df, raw_t=np.r_[df["t"], 3.0]), checkup.hfr_readings(df))

@@ -16,8 +16,12 @@ Rules:
   is only read between two points of the same run.
 - An EIS from another run than its hold is not used (eis_other_run); this happens where labels repeat (loop 264).
 - available_at (step 5b) = the time of the first raw row, of any technique, after the hold and its EIS in the
-  hold's run: only then is it seen that both have ended. A reading with no such row yet is not final and is
-  left out. Every forecast cut-off is applied to available_at, never to t.
+  hold's run (and an EIS without a hold of its own that follows them in the run): only then is it seen that they
+  have ended. A reading with no such row yet is not final and is left out. Every forecast cut-off is applied to
+  available_at, never to t.
+- run_over (step 5b): that row is not part of the same physical run, so the run (and with it the curve) has ended
+  with this reading. Known at the reading's own available_at, so it never changes later. Step 3 splits a curve
+  only once every run it comes from is over.
 - wait_s (step 4d) = the wait before the EIS, in s: from the last row of the hold piece used to the first point of
   the sweep used. During it the cell stays at the hold's current. Empty if there is no EIS or it comes from
   another run.
@@ -50,15 +54,24 @@ def first_run_only(df: pd.DataFrame) -> pd.DataFrame:
     return df[df["run"] == df.groupby(KEYS)["run"].transform("min")]
 
 
-def reading_ends(df: pd.DataFrame, holds: pd.DataFrame, raw_t=None) -> np.ndarray:
-    """available_at of each hold in `holds`: the time of the first raw row after the hold and its EIS in the hold's
-    run. raw_t: the times of all raw rows, any technique (default: the rows of df). NaN while there is no such row."""
-    pair = df.assign(step=df["step"] - df["step"] % 2)  # the hold's step number, for the hold and its EIS rows
-    last = pair.groupby(KEYS + ["run"])["t"].max()
-    last_t = last.reindex(pd.MultiIndex.from_frame(holds[KEYS + ["run"]])).to_numpy(dtype=float)
+def reading_ends(df: pd.DataFrame, holds: pd.DataFrame, raw_t=None):
+    """available_at and run_over of each hold in `holds` (df needs the column run).
+
+    A reading's rows: its hold and the rows after it in the same run up to the next hold (its EIS, and an EIS
+    without a hold of its own). available_at = the time of the first raw row after them (NaN while there is none);
+    run_over = that row is not part of the same run. raw_t: the times of all raw rows, any technique (default: df).
+    """
+    d = df.sort_values("t")
+    hold_step = d["step"].where(d["step"] % 2 == 0)
+    d = d.assign(segment=hold_step.groupby(d["run"]).ffill()).dropna(subset=["segment"])
+    last = d.astype({"segment": int}).groupby(["run", "segment"])["t"].max()
+    last_t = last.reindex(pd.MultiIndex.from_arrays([holds["run"], holds["step"]])).to_numpy(dtype=float)
     times = np.sort(np.asarray(df["t"] if raw_t is None else raw_t, dtype=float))
     k = np.searchsorted(times, last_t, side="right")
-    return np.where(k < len(times), times[np.minimum(k, len(times) - 1)], np.nan)
+    next_t = np.where(k < len(times), times[np.minimum(k, len(times) - 1)], np.nan)
+    run_of_row = pd.Series(df["run"].to_numpy(), index=df["t"].to_numpy())  # raw times are unique
+    next_run = run_of_row.reindex(next_t).to_numpy(dtype=float)  # empty where the next row is not a check-up row
+    return next_t, next_run != holds["run"].to_numpy(dtype=float)
 
 
 def pick_longest(df: pd.DataFrame, part: str, size_name: str) -> pd.DataFrame:
@@ -94,7 +107,7 @@ def hold_readings(df: pd.DataFrame, raw_t=None) -> pd.DataFrame:
     counts = hold.groupby(KEYS).agg(n_hold_rows=("t", "size"), n_hold_pieces=("piece", "nunique"))
     out = out.join(counts).drop(columns=["t_first"]).rename(columns={"t_last": "hold_last"}).reset_index()
     out["odd_hold"] = out["n_hold_rows"] != config.HOLD_ROWS
-    out["available_at"] = reading_ends(df, out, raw_t)
+    out["available_at"], out["run_over"] = reading_ends(df, out, raw_t)
     return out
 
 

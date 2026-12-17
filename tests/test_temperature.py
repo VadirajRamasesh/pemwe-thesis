@@ -22,6 +22,7 @@ def curve(T, a=0.30, b=0.05, rest=0.020):
     })
     df["available_at"] = df["t"] + 2 / 60
     df["run"] = 0
+    df["run_over"] = df["step"] == 58
     return df
 
 
