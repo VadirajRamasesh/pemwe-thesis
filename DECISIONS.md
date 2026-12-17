@@ -33,6 +33,7 @@ Code that splits the cell voltage into resistance and catalyst parts, removes th
 | 2026-12-17 | Step 4 also flags Tafel fits with low R² (worst: 0.872, technique 5, loop 98, cycle 0). |
 | 2026-12-17 | Step 4 decisions (Vadi): (1) the unreliable temperature is flagged only in the three cold spells 8,075.9 to 8,463.0, 8,786.3 to 8,786.4 and 9,548.9 to 9,759.2 h, not the whole 8,076 to 9,759 h window (that window would flag 4,241 readings that are not cold, mostly loops 163 to 183 at 79 to 80 °C). (2) Event flags: overlap, plus the first technique 3 and technique 5 curve after each event. (3) Temperature handling as planned: E_rev(T) = 1.18 − 0.00085 × (T − 80 °C) V re-split; corrections to 80 °C only for parts with a clear slope (> 2 standard errors) and only if they lower loop-to-loop scatter; slopes for forecasts estimated only from data available before each cut-off; inside the cold spells, T from the median of the nearest reliable loops. (4) Tafel fits with R² < 0.99 are flagged only, never dropped. |
 | 2026-12-17 | Step 4a: clean = available_at < 13,600 h. Each documented event is matched to the longest raw-data gap (> 0.5 h) starting within 30 h of its documented time; its interval is that gap, or else documented time + duration. 14 of 19 events have a gap; pump error 5,609 h, water supply fail 5,704 h, data extraction 7,742 h, heater/pump ageing 14,102 h and bench transfer 15,128 h have none. Every gap before 13,600 h belongs to an event. CLAUDE.md also lists "power failures and maintenance" after 13,600 h without times; they are not in the event table. |
+| 2026-12-17 | Step 4b decisions (Vadi): (1) cold spells 8,039.206 to 8,463.0, 8,786.2 to 8,786.4 and 9,548.8 to 9,759.2 h. Spell 1 starts at the exact raw sensor drop (last normal raw row 8,039.2048 h at 81.6 °C, next 8,039.2065 h at 66.8 °C), so the technique 4 rows before the first check-up are covered for step 12; it includes technique 5, loop 154 (8,050.7 h), where T reads 33 K low but HFR and voltage do not move. The other edges are the first and last cold check-up reading, rounded outward to 0.1 h. (2) Real dips keep T as measured (loops 141 to 142; technique 5, loop 98). (3) A curve is T_unreliable if any of its readings falls in a spell. (4) Step 4c computes E_rev per reading with each step's own temperature, and also keeps the constant-1.18 V columns, so the thesis can show both and the size of the difference. |
 | Earlier | Scoring only up to 13,600 h. Cut-offs at 1,000, 2,000 and 5,000 h. No neural networks. Chemistry for cross-checks only. Datasets never mixed. Test rules fixed before any forecast (step 6). |
 
 ## Open
@@ -49,7 +50,8 @@ Code that splits the cell voltage into resistance and catalyst parts, removes th
 | 3b Fixes after the Codex review | Done: missing HFRs 70 → 5; 2,396 splits (1,561 before 13,600 h); reference splits unchanged; catalyst part before 13,600 h changed by at most 0.091 mV; available_at and no-peeking test; 52 tests pass |
 | 3 Split the voltage | Done: 2,397 of 2,402 curves split (1,561 before 13,600 h). Loop 1: 1.9194 = 1.18 + 0.3607 + 0.3609 + 0.0178 V, Tafel 49.2 mV/dec. Loop 260: 2.0002 = 1.18 + 0.3912 + 0.4138 + 0.0152 V, Tafel 59.4 mV/dec. 39 tests pass |
 | 4a Clean window and events | Done: clean window 6,584,038 raw rows, 46,840 readings, 1,563 curves, 1,561 splits. Event overlaps in the clean window: loop 45 cycles 0 and 2 (2,344 h), loop 97 cycle 0 (5,057 h); 20 first-after-event curves (19 with a split). 59 tests pass |
-| 4b to 4d | Next (4b findings go to Vadi before anything is flagged) |
+| 4b Temperature reliability | Done: 77 curves T_unreliable (all in the clean window): spell 1 1,530 readings in 51 curves, spell 2 3 readings in 1 curve, spell 3 743 readings in 25 curves. The only clean-window reading below 60 °C outside the spells is the real loop 98 disturbance. 64 tests pass |
+| 4c to 4d | Next |
 | 5 to 15 | Not started |
 
 ## Data notes (step 2)
@@ -68,6 +70,14 @@ Code that splits the cell voltage into resistance and catalyst parts, removes th
 - Tafel fit quality (R²): median 0.9988, 1st percentile 0.9918, lowest 0.872 (technique 5, loop 98, cycle 0, 5,133 h, shortly after the 5,057 h data extraction restart).
 - Cold curves at 3 A/cm², technique 3, cycle 2: loops 158 to 162 (8,232 to 8,438 h, 23.7 to 28.2 °C) and loops 184 to 188 (9,550 to 9,759 h, 29.5 to 31.3 °C; ends just before the 9,764 h potentiostat failure). Sensor error (see Decisions, 2026-12-17).
 
+## Data notes (step 4)
+
+- Real temperature dip, not documented: loops 141 to 142 (techniques 3 and 5), about 7,353 to 7,408 h, T at 3 A/cm² 69 to 71 °C (about 11 K low). HFR rises 0.8 to 1.5 mΩ·cm² (predicted 1.3 from −0.12 mΩ·cm²/K) and voltage 5.8 to 8.1 mV (predicted 6.5 to 6.7 from −0.61 mV/K).
+- Real short disturbance: technique 5, loop 98, cycle 0, 5,131.5 h: the 0.09 and 0.1 A/cm² steps read 70 and 55 °C, their HFR jumps from about 131 to 140 to 142 mΩ·cm², and V at 0.1 A/cm² is above V at 0.15 A/cm². It explains that curve's Tafel R² of 0.872.
+- Sensor error before the first check-up of spell 1: technique 5, loop 154 (8,050.7 to 8,054.8 h, about 46 °C) shows no HFR or voltage response (−0.2 to −0.4 mΩ·cm², ±0.7 mV; a real 33 K drop would give about +4 mΩ·cm² and +20 mV).
+- Within a curve the 10 low steps read a median 5.8 K cooler than the 3 A/cm² step (5th to 95th percentile 3.9 to 7.3 K).
+- For step 12 (everyday running data, not used yet): the raw temperature stays below 50 °C past two spell ends: to 8,474.8 h (techniques 2 and 4, loops 162 to 163) and to 9,761.4 h (technique 4, loop 188). No check-up reading falls in those hours. In the clean window outside the spells, 4,726 raw technique 2 rows and 1,239 technique 4 rows are below 60 °C (about a third of the technique 4 ones at open circuit), and the raw temperature is below 50 °C for 1.0 h at the documented pump error (5,609.5 to 5,610.5 h, technique 2). Real or sensor: not checked.
+
 ## Next step
 
-Line-by-line explanation: part 4 (step 2 main() and tests), the step 3 code and the step 3b changes. Then propose step 4 (plan first, wait for Vadi's OK): mark the clean window (by available_at), flag the documented events, flag the unreliable temperature window (8,075.9 to 9,759.2 h), handle the temperature effect, flag low-R² Tafel fits, add the wait_s column.
+Step 4c (temperature effect: E_rev per reading with each step's own T plus the constant-1.18 V columns, measured slopes, corrections to 80 °C, slopes per cut-off) and 4d (low-R² flag, wait_s), as in the approved step 4 plan. Open question for Vadi: extend the ends of spells 1 and 3 to the raw recovery (8,474.8 and 9,761.4 h) for step 12. Line-by-line explanation postponed (Vadi, 17 Dec): part 4 of step 2, step 3, 3b and step 4.

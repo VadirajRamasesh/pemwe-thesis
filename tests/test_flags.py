@@ -36,6 +36,21 @@ def test_flag_curves():
     assert out["event"].tolist() == ["gap (100 h)", "gap (100 h)", "", "", "gap (100 h)"]
 
 
+def test_in_cold_spell_edges():
+    t = [8_039.205, 8_039.206, 8_463.0, 8_463.01, 8_786.2, 9_759.2, 9_759.21, 7_400.0]
+    assert flags.in_cold_spell(t).tolist() == [False, True, True, False, True, True, False, False]
+
+
+def test_flag_temperature():
+    curves = pd.DataFrame({"tech": [3, 3, 5], "loop": [1, 2, 2], "cyc": [2, 2, 0]})
+    readings = pd.DataFrame({
+        "tech": [3, 3, 3, 5], "loop": [1, 2, 2, 2], "cyc": [2, 2, 2, 0],
+        "t": [7_400.0, 8_462.9, 8_470.0, 8_470.0],  # the second curve has one reading inside spell 1
+    })
+    out = flags.flag_temperature(curves, readings)
+    assert out["T_unreliable"].tolist() == [False, True, False]
+
+
 # ---------- full data (skipped until `python -m pemwe.flags` has been run) ----------
 
 needs_full = pytest.mark.skipif(not config.CURVES_PARQUET.exists(), reason="run `python -m pemwe.flags` first")
@@ -83,3 +98,31 @@ def test_full_every_event_flags_its_first_curves(full):
     for label in full["events"]["label"]:
         mine = c[c["first_after_event"] & c["event"].str.contains(label, regex=False)]
         assert sorted(mine["tech"].unique().tolist()) == [3, 5], label
+
+
+@needs_full
+def test_full_spell_1_starts_at_the_raw_drop(full):
+    raw = pd.read_parquet(config.EC_PARQUET, columns=["t", "T"])
+    start = config.COLD_SPELLS_H[0][0]
+    before = raw[raw["t"] < start].iloc[-1]
+    inside = raw[raw["t"] >= start].head(60)  # the first minutes of the spell
+    assert before["T"] > 80 and before["t"] > start - 0.002  # the last normal row is seconds before
+    assert (inside["T"] < 70).all()
+
+
+@needs_full
+def test_full_cold_readings_are_in_spells(full):
+    r = full["readings"]
+    odd = r[~flags.in_cold_spell(r["t"]) & (r["T"] < 60) & (r["available_at"] < config.T_CLEAN_MAX_H)]
+    # The only one: a real, short disturbance (technique 5, loop 98, 0.1 A/cm², 5,131.6 h; its HFR rises too).
+    assert odd[["tech", "loop", "cyc", "step"]].values.tolist() == [[5, 98, 0, 18]]
+
+
+@needs_full
+def test_full_temperature_flags(full):
+    c = full["curves"]
+    assert int(c["T_unreliable"].sum()) == 77  # locked in from the first run; all in the clean window
+    assert int((c["T_unreliable"] & ~c["clean"]).sum()) == 0
+    real_dips = c[((c["loop"].isin([141, 142])) | ((c["tech"] == 5) & (c["loop"] == 98)))]
+    # loops 141 and 142 (both techniques, 3 cycles: 12 curves) and technique 5, loop 98 (3 cycles): 15 curves
+    assert len(real_dips) == 15 and not real_dips["T_unreliable"].any()  # real dips keep their temperature

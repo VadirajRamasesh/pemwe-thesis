@@ -10,6 +10,8 @@ data/processed/curves.parquet (one row per check-up curve: the split plus flags)
 - event_overlap: the curve's span (its first raw row to its available_at) reaches into an event interval.
 - first_after_event: the first technique 3 curve and the first technique 5 curve that start after an event ends.
 - event: the events behind these flags.
+- T_unreliable (step 4b): at least one reading of the curve falls in a cold spell (config.COLD_SPELLS_H), where
+  the temperature sensor is wrong. Real temperature dips (loops 141 to 142; technique 5, loop 98) are not flagged.
 Event flags mark curves for checking and scoring; they are not model inputs.
 """
 import numpy as np
@@ -69,6 +71,20 @@ def flag_curves(curves: pd.DataFrame, events: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
+def in_cold_spell(t) -> np.ndarray:
+    """True where a time (h) falls inside one of the cold spells (temperature sensor error), edges included."""
+    t = np.asarray(t, dtype=float)
+    return np.any([(t >= start) & (t <= end) for start, end in config.COLD_SPELLS_H], axis=0)
+
+
+def flag_temperature(curves: pd.DataFrame, readings: pd.DataFrame) -> pd.DataFrame:
+    """Add T_unreliable: True for a curve with at least one reading inside a cold spell."""
+    out = curves.copy()
+    bad = pd.MultiIndex.from_frame(readings.loc[in_cold_spell(readings["t"]), CURVE])
+    out["T_unreliable"] = pd.MultiIndex.from_frame(out[CURVE]).isin(bad)
+    return out
+
+
 def window_counts(raw_t: pd.Series, readings: pd.DataFrame, curves: pd.DataFrame) -> pd.DataFrame:
     """Rows per window: raw rows by their own time; readings, curves and splits by available_at."""
     cut = config.T_CLEAN_MAX_H
@@ -99,6 +115,7 @@ def main() -> None:
     curves.insert(curves.columns.get_loc("cyc") + 1, "t_start", curves.pop("t_start"))
     curves.insert(curves.columns.get_loc("available_at") + 1, "clean", curves["available_at"] < config.T_CLEAN_MAX_H)
     curves = flag_curves(curves, events)
+    curves = flag_temperature(curves, readings)
     curves.to_parquet(config.CURVES_PARQUET, index=False)
     events.to_parquet(config.EVENTS_PARQUET, index=False)
 
@@ -108,6 +125,16 @@ def main() -> None:
         gap = f"gap {ev.gap_start:9.2f} to {ev.gap_end:9.2f} h" if pd.notna(ev.gap_start) else "no gap" + " " * 25
         print(f"  {ev.label:<52} {gap}  overlap {int((mine & curves['event_overlap']).sum()):>3}"
               f"  first after {int((mine & curves['first_after_event']).sum())}")
+    print("Cold spells (temperature sensor error):")
+    spell = in_cold_spell(readings["t"])
+    for start, end in config.COLD_SPELLS_H:
+        r = readings[(readings["t"] >= start) & (readings["t"] <= end)]
+        n_curves = r[CURVE].drop_duplicates().shape[0]
+        print(f"  {start:9.3f} to {end:9.3f} h: {len(r):>5} readings in {n_curves:>3} curves, T {r['T'].min():.1f} to {r['T'].max():.1f} C")
+    odd = readings[~spell & (readings["T"] < 60) & (readings["available_at"] < config.T_CLEAN_MAX_H)]
+    print(f"  clean-window readings below 60 C outside the spells: {len(odd)}")
+    print(f"  curves flagged T_unreliable: {int(curves['T_unreliable'].sum())} "
+          f"({int((curves['T_unreliable'] & curves['clean']).sum())} in the clean window)")
     print("Rows per window (clean: before 13,600 h):")
     print(window_counts(raw_t, readings, curves).to_string())
     print(f"Saved: {config.CURVES_PARQUET} and {config.EVENTS_PARQUET.name}")

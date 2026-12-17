@@ -63,6 +63,11 @@ EVENTS = [
     (19_856, None, "analytical measurements on another bench"),
 ]
 
+# Step 4b: the temperature sensor is wrong in these spells (h, edges included): it reads 21 to 49 °C while the HFR
+# and voltage match the neighbouring loops. Spell 1 starts at the raw sensor drop (81.6 -> 66.8 °C in 6 s at
+# 8,039.2065 h); the other edges are the first and last cold check-up reading, rounded outward to 0.1 h.
+COLD_SPELLS_H = [(8_039.206, 8_463.0), (8_786.2, 8_786.4), (9_548.8, 9_759.2)]
+
 # Output of step 4: one row per check-up curve (the split plus flags), and the event table.
 CURVES_PARQUET = PROCESSED_DIR / "curves.parquet"
 EVENTS_PARQUET = PROCESSED_DIR / "events.parquet"
