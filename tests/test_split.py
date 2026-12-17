@@ -57,18 +57,20 @@ def test_fit_matches_numpy_polyfit():
 
 
 def test_missing_low_hfr_uses_nearest_step():
-    hfr = 100.0 + np.arange(0, 60, 2)  # 100 at step 0, 102 at step 2, 104 at step 4, ...
-    hfr[0] = np.nan  # step 0: nearest known low step is step 2
-    hfr[2] = np.nan  # step 4: steps 2 and 6 are equally near; the higher current (step 6) is used
-    low = split.fill_low_hfr(curve(hfr=hfr)[LOW])
+    df = curve(hfr=100.0 + np.arange(0, 60, 2))  # HFR 100 at step 0, 102 at step 2, 104 at step 4, ...
+    df.loc[df["step"].isin([0, 4]), "HFR"] = np.nan  # the voltages stay; only these HFRs are missing
+    # step 0: nearest known low step is step 2
+    # step 4: steps 2 and 6 are equally near; the higher current (step 6) is used
+    low = split.fill_low_hfr(df[LOW])
     used = dict(zip(low["step"], low["HFR_used"]))
     assert used[0] == 102.0
     assert used[4] == 106.0
     assert used[2] == 102.0  # a known value stays as it is
     assert int(low["hfr_filled"].sum()) == 2
-    r = split.split_curves(curve(hfr=hfr)).iloc[0]
+    r = split.split_curves(df).iloc[0]
     assert r["reason"] == "ok"
     assert r["n_hfr_filled"] == 2
+    assert r["n_low"] == 10
 
 
 def test_missing_top_step_gives_no_split():
@@ -99,6 +101,30 @@ def test_mixed_runs_gives_no_split():
     assert r["reason"] == "mixed runs"
     assert r["n_runs"] == 2
     assert np.isnan(r["catalyst"])
+
+
+def test_zero_current_gives_no_split():
+    df = curve()
+    df.loc[df["step"] == 0, "i"] = 0.0  # log10(0) would be minus infinity
+    r = split.split_curves(df).iloc[0]
+    assert r["reason"] == "non-positive current"
+    assert np.isnan(r["catalyst"])
+
+
+def test_empty_low_voltage_gives_no_split():
+    df = curve()
+    df.loc[df["step"] == 4, "V"] = np.nan
+    r = split.split_curves(df).iloc[0]
+    assert r["reason"] == "missing low-step hold"
+    assert r["n_low"] == 9  # only usable steps are fitted
+
+
+def test_non_finite_result_gives_no_split():
+    df = curve()
+    df.loc[df["i_set"] <= 0.1, "i"] = 0.05  # all low steps at one current: no line can be fitted
+    r = split.split_curves(df).iloc[0]
+    assert r["reason"] == "non-finite result"
+    assert np.isnan(r["rest"])
 
 
 # ---------- full data (skipped until `python -m pemwe.split` has been run) ----------
