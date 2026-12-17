@@ -39,3 +39,30 @@ TAFEL_I_SET_MAX = 0.1
 
 # Output of step 3: one voltage split per check-up curve.
 SPLIT_PARQUET = PROCESSED_DIR / "split.parquet"
+
+# Documented events (dataset documentation, Table 3, as listed in CLAUDE.md): time (h), duration (h) if given, what.
+EVENTS = [
+    (2_344, None, "power maintenance"),
+    (5_057, None, "scheduled data extraction"),
+    (5_609, None, "pump error"),
+    (5_704, None, "water supply fail"),
+    (7_009, 20, "PC failure"),
+    (7_742, None, "scheduled data extraction"),
+    (9_764, None, "potentiostat failure"),
+    (11_891, None, "PC failure"),
+    (12_115, None, "scheduled data extraction"),
+    (13_145, 35, "PC failure"),
+    (13_608, 117, "analytical measurements on another bench"),
+    (13_845, None, "bench transfer"),
+    (14_102, 1_006, "heater failures and assumed pump ageing"),
+    (15_128, None, "bench transfer"),
+    (16_654, None, "analytical measurements on another bench"),
+    (16_972, None, "bench transfer"),
+    (19_048, None, "analytical measurements on another bench"),
+    (19_511, None, "analytical measurements on another bench"),
+    (19_856, None, "analytical measurements on another bench"),
+]
+
+# Output of step 4: one row per check-up curve (the split plus flags), and the event table.
+CURVES_PARQUET = PROCESSED_DIR / "curves.parquet"
+EVENTS_PARQUET = PROCESSED_DIR / "events.parquet"

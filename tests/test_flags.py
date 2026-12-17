@@ -1,0 +1,85 @@
+"""Step 4a tests: small made-up cases, then the windows and events on the full data."""
+import numpy as np
+import pandas as pd
+import pytest
+
+from pemwe import config, flags
+
+# ---------- small made-up cases ----------
+
+
+def test_data_gaps():
+    g = flags.data_gaps([0.0, 0.1, 0.2, 1.0, 1.1, 3.0])
+    assert g.values.tolist() == [[0.2, 1.0], [1.1, 3.0]]
+
+
+def test_match_events():
+    gaps = pd.DataFrame({"gap_start": [100.2, 150.0, 151.0], "gap_end": [101.0, 160.0, 151.6]})
+    ev = flags.match_events([(101, None, "a"), (170, 20, "b"), (300, 5, "c")], gaps).set_index("documented_h")
+    assert (ev.loc[101, "start"], ev.loc[101, "end"]) == (100.2, 101.0)  # nearest gap
+    assert (ev.loc[170, "start"], ev.loc[170, "end"]) == (150.0, 160.0)  # the longer of two gaps within 30 h
+    assert (ev.loc[300, "start"], ev.loc[300, "end"]) == (300.0, 305.0)  # no gap: documented time + duration
+    assert np.isnan(ev.loc[300, "gap_start"])
+    assert ev.loc[101, "label"] == "a (101 h)"
+
+
+def test_flag_curves():
+    curves = pd.DataFrame({
+        "tech": [3, 3, 3, 5, 5],
+        "t_start": [90.0, 101.0, 120.0, 95.0, 130.0],
+        "available_at": [100.2, 101.5, 121.0, 96.0, 131.0],
+    })
+    events = pd.DataFrame({"label": ["gap (100 h)"], "start": [100.2], "end": [101.0]})
+    out = flags.flag_curves(curves, events)
+    assert out["event_overlap"].tolist() == [True, False, False, False, False]  # cut by the gap
+    assert out["first_after_event"].tolist() == [False, True, False, False, True]  # first tech 3 and tech 5 after
+    assert out["event"].tolist() == ["gap (100 h)", "gap (100 h)", "", "", "gap (100 h)"]
+
+
+# ---------- full data (skipped until `python -m pemwe.flags` has been run) ----------
+
+needs_full = pytest.mark.skipif(not config.CURVES_PARQUET.exists(), reason="run `python -m pemwe.flags` first")
+
+
+@pytest.fixture(scope="module")
+def full():
+    return {
+        "raw_t": pd.read_parquet(config.EC_PARQUET, columns=["t"])["t"],
+        "readings": pd.read_parquet(config.CHECKUP_PARQUET),
+        "curves": pd.read_parquet(config.CURVES_PARQUET),
+        "events": pd.read_parquet(config.EVENTS_PARQUET),
+    }
+
+
+@needs_full
+def test_full_window_counts(full):
+    table = flags.window_counts(full["raw_t"], full["readings"], full["curves"])
+    # Totals must equal the sizes found in steps 1 to 3; the clean-window counts are locked in from the first run.
+    assert table.loc["total"].tolist() == [10_152_317, 71_959, 2_402, 2_396]
+    assert table.loc["clean"].tolist() == [6_584_038, 46_840, 1_563, 1_561]
+
+
+@needs_full
+def test_full_clean_window_targets(full):
+    r = full["readings"]
+    c2 = r[(r["tech"] == 3) & (r["cyc"] == 2) & (r["available_at"] < config.T_CLEAN_MAX_H)]
+    assert int((c2.groupby("loop")["step"].nunique() == 30).sum()) == 261  # CLAUDE.md: 261 curves before 13,600 h
+    c = full["curves"]
+    assert int((c["clean"] & (c["reason"] == "ok")).sum()) == 1561
+    assert (c["clean"] == (c["available_at"] < config.T_CLEAN_MAX_H)).all()
+
+
+@needs_full
+def test_full_every_gap_is_an_event(full):
+    gaps = flags.data_gaps(full["raw_t"])
+    clean_gaps = gaps[gaps["gap_start"] < config.T_CLEAN_MAX_H]
+    assert len(clean_gaps) > 0
+    assert clean_gaps["gap_start"].isin(full["events"]["gap_start"]).all()
+
+
+@needs_full
+def test_full_every_event_flags_its_first_curves(full):
+    c = full["curves"]
+    for label in full["events"]["label"]:
+        mine = c[c["first_after_event"] & c["event"].str.contains(label, regex=False)]
+        assert sorted(mine["tech"].unique().tolist()) == [3, 5], label

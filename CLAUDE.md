@@ -31,7 +31,7 @@ Read this file and DECISIONS.md at the start of every session.
 - Not in git yet: the analytical dataset (zip; unzip into `data/raw/analytical/` when step 14 needs it) and the two documentation PDFs (optional, `docs/`).
 - Columns, in file order, and their short names in the code (see `src/pemwe/load.py`): `time/h` → `t` (h); `i/(A/cm2)` → `i` (current density, A/cm²); `voltage/V` → `V` (V); `freq/Hz` → `f` (Hz, 0 when no EIS); `Re(Z)/Ohm` → `ReZ` (Ω, whole 4 cm² cell; × 4 cm² gives Ω·cm²); `-Im(Z)/Ohm` → `neg_ImZ` (minus the imaginary part, Ω); `temperature/C` → `T` (°C); `Technique no.` → `tech`; `Technique Loops` → `loop`; `Cycle no. within technique` → `cyc`; `Step no. within cycle` → `step`. Units confirmed against the documentation (Table 2) in step 1.
 - The temperature column is the cell block temperature, not the exact reaction temperature (Pt100 sensor in the anode cell block; the documentation says it contains occasional errors and irregularities).
-- The temperature is unreliable from about 8,076 to 9,759 h (first and last cold check-up reading: 8,075.9 and 9,759.2 h): readings of 24 to 31 °C while the voltage and HFR match the neighbouring loops, so a sensor error. Step 4 flags it by this time window, not by a list of loops.
+- The temperature is a sensor error in three cold spells: 8,075.9 to 8,463.0 h, 8,786.3 to 8,786.4 h and 9,548.9 to 9,759.2 h (readings of about 21 to 45 °C while the voltage and HFR match the neighbouring loops). Step 4 flags these spells by time, not by a list of loops; loops 163 to 183 between them read a normal 79 to 80 °C.
 - Zero means "not recorded" in many cells (for example EIS columns during constant-current holds).
 
 ### Test routine
@@ -108,4 +108,5 @@ Read this file and DECISIONS.md at the start of every session.
 - Step 1, build the full table: `python -m pemwe.load` (about 15 s; writes `data/processed/ec.parquet`)
 - Step 2, one reading per check-up step: `python -m pemwe.checkup` (a few seconds; writes `data/processed/checkup.parquet`)
 - Step 3, the voltage split: `python -m pemwe.split` (under 1 s; writes `data/processed/split.parquet`)
+- Step 4a, clean window and event flags: `python -m pemwe.flags` (about 1 s; writes `data/processed/curves.parquet` and `events.parquet`)
 - Run the tests: `python -m pytest` (each full-data test is skipped until the step it checks has been run)

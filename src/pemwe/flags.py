@@ -1,0 +1,117 @@
+"""Step 4a: mark the clean window and flag the documented events.
+
+Run it with:  python -m pemwe.flags
+It reads data/processed/ec.parquet (step 1), checkup.parquet (step 2) and split.parquet (step 3), and writes
+data/processed/curves.parquet (one row per check-up curve: the split plus flags) and events.parquet.
+
+- clean = available_at < 13,600 h (every cut-off is applied to available_at, never to t).
+- Each documented event is matched to the longest gap in the raw data (no rows for more than 0.5 h) that starts
+  within 30 h of its documented time. Its interval is that gap; without a gap, [documented time, + duration].
+- event_overlap: the curve's span (its first raw row to its available_at) reaches into an event interval.
+- first_after_event: the first technique 3 curve and the first technique 5 curve that start after an event ends.
+- event: the events behind these flags.
+Event flags mark curves for checking and scoring; they are not model inputs.
+"""
+import numpy as np
+import pandas as pd
+
+from pemwe import checkup, config, split
+
+CURVE = split.CURVE      # tech, loop, cyc
+GAP_MIN_H = 0.5          # a stretch with no raw rows longer than this is a gap
+MATCH_WITHIN_H = 30.0    # a gap belongs to an event if it starts this close to the documented time
+
+
+def data_gaps(t) -> pd.DataFrame:
+    """Gaps in the raw data: gap_start = the last row before, gap_end = the first row after (h)."""
+    t = np.sort(np.asarray(t, dtype=float))
+    k = np.flatnonzero(np.diff(t) > GAP_MIN_H)
+    return pd.DataFrame({"gap_start": t[k], "gap_end": t[k + 1]})
+
+
+def match_events(events, gaps: pd.DataFrame) -> pd.DataFrame:
+    """One row per documented event, with its matched gap (if any) and the interval used for the flags."""
+    rows = []
+    for time_h, duration_h, what in events:
+        near = gaps[(gaps["gap_start"] - time_h).abs() <= MATCH_WITHIN_H]
+        if len(near):
+            g = near.loc[(near["gap_end"] - near["gap_start"]).idxmax()]
+            gap_start, gap_end = g["gap_start"], g["gap_end"]
+            start, end = gap_start, gap_end
+        else:
+            gap_start = gap_end = np.nan
+            start, end = float(time_h), float(time_h + (duration_h or 0))
+        rows.append({
+            "label": f"{what} ({time_h:,} h)", "documented_h": time_h, "duration_h": duration_h,
+            "gap_start": gap_start, "gap_end": gap_end, "start": start, "end": end,
+        })
+    return pd.DataFrame(rows)
+
+
+def flag_curves(curves: pd.DataFrame, events: pd.DataFrame) -> pd.DataFrame:
+    """Add event_overlap, first_after_event and event to a table with tech, t_start and available_at per curve."""
+    out = curves.copy()
+    out["event_overlap"] = False
+    out["first_after_event"] = False
+    labels = {i: [] for i in out.index}
+    for ev in events.itertuples():
+        overlap = (out["t_start"] < ev.end) & (out["available_at"] >= ev.start)
+        first_after = []
+        for tech in (3, 5):
+            later = out[(out["tech"] == tech) & (out["t_start"] >= ev.end)]
+            if len(later):
+                first_after.append(later["t_start"].idxmin())
+        out.loc[overlap, "event_overlap"] = True
+        out.loc[first_after, "first_after_event"] = True
+        for i in list(out.index[overlap]) + first_after:
+            labels[i].append(ev.label)
+    out["event"] = pd.Series({i: "; ".join(v) for i, v in labels.items()})
+    return out
+
+
+def window_counts(raw_t: pd.Series, readings: pd.DataFrame, curves: pd.DataFrame) -> pd.DataFrame:
+    """Rows per window: raw rows by their own time; readings, curves and splits by available_at."""
+    cut = config.T_CLEAN_MAX_H
+
+    def clean_after(is_clean):
+        return [int(is_clean.sum()), int((~is_clean).sum())]
+
+    ok = curves["reason"] == "ok"
+    table = pd.DataFrame({
+        "raw rows": clean_after(raw_t < cut),
+        "readings": clean_after(readings["available_at"] < cut),
+        "curves": clean_after(curves["available_at"] < cut),
+        "splits": clean_after(curves.loc[ok, "available_at"] < cut),
+    }, index=["clean", "after"])
+    table.loc["total"] = table.sum()
+    return table
+
+
+def main() -> None:
+    print("Reading the outputs of steps 1 to 3 ...")
+    raw_t = pd.read_parquet(config.EC_PARQUET, columns=["t"])["t"]
+    readings = pd.read_parquet(config.CHECKUP_PARQUET)
+    splits = pd.read_parquet(config.SPLIT_PARQUET)
+    t_start = checkup.load_checkups().groupby(CURVE)["t"].min().rename("t_start")
+
+    events = match_events(config.EVENTS, data_gaps(raw_t))
+    curves = splits.join(t_start, on=CURVE)
+    curves.insert(curves.columns.get_loc("cyc") + 1, "t_start", curves.pop("t_start"))
+    curves.insert(curves.columns.get_loc("available_at") + 1, "clean", curves["available_at"] < config.T_CLEAN_MAX_H)
+    curves = flag_curves(curves, events)
+    curves.to_parquet(config.CURVES_PARQUET, index=False)
+    events.to_parquet(config.EVENTS_PARQUET, index=False)
+
+    print("Events (interval = matched data gap, or documented time + duration):")
+    for ev in events.itertuples():
+        mine = curves["event"].str.contains(ev.label, regex=False)
+        gap = f"gap {ev.gap_start:9.2f} to {ev.gap_end:9.2f} h" if pd.notna(ev.gap_start) else "no gap" + " " * 25
+        print(f"  {ev.label:<52} {gap}  overlap {int((mine & curves['event_overlap']).sum()):>3}"
+              f"  first after {int((mine & curves['first_after_event']).sum())}")
+    print("Rows per window (clean: before 13,600 h):")
+    print(window_counts(raw_t, readings, curves).to_string())
+    print(f"Saved: {config.CURVES_PARQUET} and {config.EVENTS_PARQUET.name}")
+
+
+if __name__ == "__main__":
+    main()
