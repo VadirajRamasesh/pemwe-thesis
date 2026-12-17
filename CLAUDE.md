@@ -34,6 +34,7 @@ Read this file and DECISIONS.md at the start of every session.
 - The temperature is a sensor error in three cold spells (`config.COLD_SPELLS_H`): 8,039.206 to 8,474.9 h (starts at the raw sensor drop, 81.6 → 66.8 °C in 6 s), 8,786.2 to 8,786.4 h and 9,548.8 to 9,761.4 h (spells 1 and 3 end where the raw temperature is back above 50 °C). Check-up readings there are about 21 to 49 °C while the voltage and HFR match the neighbouring loops. Step 4 flags these spells by time (`T_unreliable` on curves); loops 163 to 183 between them read a normal 79 to 80 °C.
 - Real temperature dips (keep T as measured): loops 141 to 142, about 7,353 to 7,408 h (about 11 K low; HFR and voltage rise as predicted), a short disturbance in technique 5, loop 98, 5,131.5 h (0.09 and 0.1 A/cm² steps), and the documented pump error (5,609.3 to 5,610.6 h, down to 31 °C, during stress; it is that event's interval in step 4).
 - Within a curve, the low-current steps read about 6 K cooler than the 3 A/cm² step (median 5.8 K; the cell heats itself at high current). Most of that cooling happens over the first three steps (0.01 to 0.03 A/cm²).
+- The block temperature is a weak stand-in for the cell's own temperature (step 4c: the HFR slope is 6 to 10 times smaller than membrane physics predicts). The constant-1.18 V split is the main one; the E_rev-per-reading split (`*_T` columns) is reported as an upper bound of the temperature effect.
 - Zero means "not recorded" in many cells (for example EIS columns during constant-current holds).
 
 ### Test routine

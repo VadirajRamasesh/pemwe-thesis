@@ -4,7 +4,9 @@ Run it with:  python -m pemwe.temperature
 It reads data/processed/checkup.parquet (step 2) and curves.parquet (steps 4a and 4b), and writes:
 - curves_t.parquet: curves.parquet plus T_used and the split with E_rev per reading (fixed_T, catalyst_T, rest_T,
   tafel_mV_dec_T, r2_T). The constant-1.18 V columns (fixed, catalyst, rest, tafel_mV_dec, r2) stay, so the
-  thesis can show both versions and the size of the difference.
+  thesis can show both versions and the size of the difference. The constant-1.18 V version is the main one; the
+  E_rev-per-reading version is an upper bound of the temperature effect (Vadi, after step 4c: the block
+  temperature is a weak stand-in for the cell's own temperature).
 - t_slopes.parquet: for each cut-off, the measured slope of each part against temperature, and whether a
   correction to 80 °C is used.
 - curves_80.parquet: for each cut-off, the split curves available before it, with their parts corrected to 80 °C
