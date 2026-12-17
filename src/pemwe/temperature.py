@@ -39,6 +39,7 @@ PARTS = ["V", "HFR", "resistance", "catalyst", "rest", "catalyst_T", "rest_T"]  
 CORRECTABLE = ["resistance", "catalyst", "rest", "catalyst_T", "rest_T"]          # these may be corrected to 80 °C
 MIN_T_RATIO = 2.0                        # a slope is clear if it is more than this many standard errors from zero
 EVENT_FLAGS = ["event_overlap", "first_after_event"]
+BLOCK_LOOPS = 1  # step 5b: blocked validation leaves out each loop and its neighbours
 T_SPLIT_COLS = {"reason": "reason_T", "fixed": "fixed_T", "catalyst": "catalyst_T", "rest": "rest_T",
                 "tafel_mV_dec": "tafel_mV_dec_T", "r2": "r2_T"}
 
@@ -101,11 +102,12 @@ def loop_pairs(curves: pd.DataFrame, cutoff_h: float, flags_at: pd.DataFrame | N
     return pd.concat([m[CURVE], d], axis=1)
 
 
-def fit_slope(x, y, cluster) -> dict:
+def fit_slope(x, y, cluster, block: int = 0) -> dict:
     """Least squares y = c + s x, with the standard error of s clustered by `cluster`.
 
     Also the root-mean-square error on left-out clusters (each cluster predicted by a fit without it), with the
-    slope (c + s x) and without it (c only).
+    slope (c + s x) and without it (c only). block (step 5b): also leave out the clusters within this distance
+    (cluster = loop number), because the pair of loop k and the pairs of loops k - 1 and k + 1 share a curve.
     """
     x, y = np.asarray(x, dtype=float), np.asarray(y, dtype=float)
     _, cl = np.unique(np.asarray(cluster), return_inverse=True)
@@ -120,8 +122,12 @@ def fit_slope(x, y, cluster) -> dict:
     score = np.bincount(cl, weights=xm * (y - c - s * x), minlength=n_cl)  # per-cluster sum of x times residual
     se = np.sqrt(n_cl / (n_cl - 1) * np.sum(score ** 2)) / sxx
 
-    def without(w):  # sum over all pairs except those of each cluster, one value per cluster
-        return w.sum() - np.bincount(cl, weights=w, minlength=n_cl)
+    u = np.unique(np.asarray(cluster, dtype=float))  # the cluster values, sorted (cl indexes them)
+    lo, hi = np.searchsorted(u, u - block, side="left"), np.searchsorted(u, u + block, side="right")
+
+    def without(w):  # sum over all pairs except those of each cluster and its neighbours, one value per cluster
+        cum = np.r_[0.0, np.cumsum(np.bincount(cl, weights=w, minlength=n_cl))]
+        return w.sum() - (cum[hi] - cum[lo])
 
     k, sx, sy, sxx_k, sxy_k = without(np.ones(n)), without(x), without(y), without(x * x), without(x * y)
     s_k = (sxy_k - sx * sy / k) / (sxx_k - sx * sx / k)
@@ -133,17 +139,26 @@ def fit_slope(x, y, cluster) -> dict:
 
 
 def slopes_table(curves: pd.DataFrame, cutoffs, flags_at: pd.DataFrame | None = None) -> pd.DataFrame:
-    """One row per cut-off and part: the measured temperature slope and whether the correction is used."""
+    """One row per cut-off and part: the measured temperature slope and whether the correction is used.
+
+    helps (step 5b, blocked): leaving out each loop and its two neighbours, the fit with the slope predicts the
+    left-out pairs better than without it. helps_one_loop: the same with only the loop left out (step 4c, kept
+    for comparison).
+    """
     rows = []
     for cut in cutoffs:
         d = loop_pairs(curves, cut, flags_at)
         for part in PARTS:
             unit = "mOhm cm2/K" if part == "HFR" else "V/K"
-            rows.append({"cutoff_h": cut, "part": part, "unit": unit, **fit_slope(d["T_used"], d[part], d["loop"])})
+            one = fit_slope(d["T_used"], d[part], d["loop"])
+            blocked = fit_slope(d["T_used"], d[part], d["loop"], block=BLOCK_LOOPS)
+            rows.append({"cutoff_h": cut, "part": part, "unit": unit, **one,
+                         "blocked_rms_without": blocked["loo_rms_without"], "blocked_rms_with": blocked["loo_rms_with"]})
     t = pd.DataFrame(rows)
     t["t_ratio"] = t["slope"] / t["se"]
     t["clear"] = t["t_ratio"].abs() > MIN_T_RATIO
-    t["helps"] = t["loo_rms_with"] < t["loo_rms_without"]
+    t["helps_one_loop"] = t["loo_rms_with"] < t["loo_rms_without"]
+    t["helps"] = t["blocked_rms_with"] < t["blocked_rms_without"]
     t["used"] = t["part"].isin(CORRECTABLE) & t["clear"] & t["helps"]
     return t
 
@@ -200,9 +215,10 @@ def main() -> None:
     print("Temperature slopes (consecutive loops; mV/K, HFR in mOhm cm2/K; se clustered by loop):")
     show = slopes.copy()
     volts = show["unit"] == "V/K"
-    for col in ["slope", "se", "loo_rms_without", "loo_rms_with"]:
+    for col in ["slope", "se", "loo_rms_without", "loo_rms_with", "blocked_rms_without", "blocked_rms_with"]:
         show.loc[volts, col] = show.loc[volts, col] * 1000
-    cols = ["cutoff_h", "part", "slope", "se", "t_ratio", "n_pairs", "n_loops", "loo_rms_without", "loo_rms_with", "used"]
+    cols = ["cutoff_h", "part", "slope", "se", "t_ratio", "n_pairs", "n_loops", "loo_rms_without", "loo_rms_with",
+            "blocked_rms_without", "blocked_rms_with", "helps_one_loop", "helps", "used"]
     print(show[cols].round(3).to_string(index=False))
     print("Rows in curves_80 per cut-off:", curves_80.groupby("cutoff_h").size().to_dict())
     print(f"Saved: {config.CURVES_T_PARQUET}, {config.SLOPES_PARQUET.name} and {config.CURVES_80_PARQUET.name}")

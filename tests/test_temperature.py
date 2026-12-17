@@ -103,6 +103,26 @@ def test_fit_slope_matches_polyfit_clusters_and_leave_one_out():
     assert f["loo_rms_without"] == pytest.approx(np.sqrt(np.mean(np.square(e_without))))
 
 
+def test_fit_slope_blocked_leaves_out_the_neighbouring_loops():
+    """Step 5b: predicting loop k, the fit also leaves out loops k - 1 and k + 1 (by loop number: loop 10 and 11 are
+    missing here, so loop 9's neighbours are loop 8 alone, and loop 12's are loop 13 alone)."""
+    rng = np.random.default_rng(2)
+    x = rng.normal(0, 1, 40)
+    y = 1 + 0.5 * x + rng.normal(0, 0.3, 40)
+    loops = np.r_[np.arange(10), np.arange(12, 22)].repeat(2)  # 20 loops of 2 pairs, with a hole
+    f = temperature.fit_slope(x, y, loops, block=1)
+    assert f["slope"] == pytest.approx(np.polyfit(x, y, 1)[0])  # the slope itself is not changed by the block
+    e_with, e_without = [], []
+    for k in np.unique(loops):
+        out, keep = loops == k, np.abs(loops - k) > 1
+        b, a = np.polyfit(x[keep], y[keep], 1)
+        e_with += list(y[out] - a - b * x[out])
+        e_without += list(y[out] - y[keep].mean())
+    assert f["loo_rms_with"] == pytest.approx(np.sqrt(np.mean(np.square(e_with))))
+    assert f["loo_rms_without"] == pytest.approx(np.sqrt(np.mean(np.square(e_without))))
+    assert temperature.fit_slope(x, y, loops, block=0)["loo_rms_with"] != pytest.approx(f["loo_rms_with"])
+
+
 def made_up_curves():
     c = pd.DataFrame({
         "tech": [3, 3, 3, 3, 5], "loop": [1, 2, 4, 5, 2], "cyc": 2, "reason": "ok", "reason_T": "ok",
