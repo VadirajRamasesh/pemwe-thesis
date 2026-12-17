@@ -77,7 +77,8 @@ Code that splits the cell voltage into resistance and catalyst parts, removes th
 | Three-cycle catalyst part | Done: split_3c.parquet, 2,391 curves in 797 check-ups; loop-to-loop noise of the catalyst part after 5,000 h 12.3 / 12.7 / 11.7 → 9.5 / 8.1 / 6.8 mV (clean window, no event flags). 89 tests pass |
 | 5 Recovery after start-stop | Done: reproduces the 15 Dec check (772 pairs in 258 loops, median −2.83 mV, lower in 247 of 258 loops, resistance −0.78 mV, temperature −0.03 K). R̂ of V at 13,600 h −3.15 / −2.81 / −2.55 mV (cycles 0, 1, 2). forecast_input.parquet: 114 / 231 / 578 / 1,561 rows at 1,000 / 2,000 / 5,000 / 13,600 h. No-peeking test extended to step 5 (fails with a planted R̂ leak), also at a cut-off inside a check-up (3,024 h). 99 tests pass |
 | 5b Fixes after the Codex review of steps 3b to 5 | Done: both synthetic failures of the review fixed (no HFR from a crossing across runs; a missing E_rev gives reason "missing E_rev", also for the E_rev(T) split); first run wins and available_at = the first raw row after the hold and its EIS; a curve is split only once its run is over; event flags as known at each cut-off (flags_at.parquet); recovery guards and a pair-level available_at_3c; no-peeking test both ways, also at 76.28, 2,345, 5,050 and 5,058 h; blocked validation of the temperature corrections, no correction decision changes. 2,397 splits; curves before 1,000 / 2,000 / 5,000 / 13,600 h unchanged (114 / 231 / 579 / 1,563); 122 tests pass |
-| 6 to 15 | Not started |
+| 6 Test rules (STOP POINT) | Draft in TEST_RULES.md (R1 to R13, decisions D1 to D10), waiting for Vadi's OK |
+| 7 to 15 | Not started |
 
 ## Data notes (step 2)
 
@@ -139,4 +140,4 @@ Script: `analysis/step5_recovery.py` (measured values, 3 A/cm², all pairs, t < 
 
 ## Next step
 
-Step 6 (STOP POINT): write the test rules (cut-offs, models, scoring, alarm rule), including the proposals above; Vadi approves before any forecast. Line-by-line explanation postponed (Vadi, 17 Dec): part 4 of step 2, step 3, 3b, step 4, step 5 and step 5b.
+Vadi reviews the step 6 draft (TEST_RULES.md) and decides D1 to D10; nothing from step 7 on is built before his OK. Line-by-line explanation postponed (Vadi, 17 Dec): part 4 of step 2, step 3, 3b, step 4, step 5 and step 5b.
