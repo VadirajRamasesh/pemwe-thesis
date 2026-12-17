@@ -55,7 +55,8 @@ Code that splits the cell voltage into resistance and catalyst parts, removes th
 | 4a Clean window and events | Done: clean window 6,584,038 raw rows, 46,840 readings, 1,563 curves, 1,561 splits. Event overlaps in the clean window: loop 45 cycles 0 and 2 (2,344 h), loop 97 cycle 0 (5,057 h); 20 first-after-event curves (19 with a split). 59 tests pass |
 | 4b Temperature reliability | Done: 77 curves T_unreliable (all in the clean window): spell 1 1,530 readings in 51 curves, spell 2 3 readings in 1 curve, spell 3 743 readings in 25 curves. The only clean-window reading below 60 °C outside the spells is the real loop 98 disturbance. Follow-up: spells 1 and 3 extended to the raw recovery; the pump-error dip is that event's interval. 66 tests pass |
 | 4c Temperature effect | Done: E_rev per reading moves a median 10.8 mV from catalyst to rest (Tafel slope −2.7 mV/dec), fixed +0.6 mV. Corrections used: 1,000 h catalyst_T, rest_T; 2,000 h rest, catalyst_T, rest_T; 5,000 h resistance, catalyst_T, rest_T; 13,600 h resistance, catalyst_T. No-peeking test extended to steps 4 and 4c (fails with a planted leak). 83 tests pass |
-| 4d | Next |
+| 4d part 1: waits and fit quality | Done: wait_s per reading (median 8.3 s, 95th percentile 139 s, longest 4,820 s; none negative now that hold piece and sweep come from the same run; 4 empty: 3 holds without EIS, 1 EIS from another run). low_r2 (R² < 0.99, flag only): 18 curves, 17 in the clean window. 86 tests pass |
+| 4d part 2: catalyst-part noise | Next: findings first (waits; Tafel fit on the mean of the three cycles; stability of catalyst + rest), no change to the split method before Vadi's OK |
 | 5 to 15 | Not started |
 
 ## Data notes (step 2)

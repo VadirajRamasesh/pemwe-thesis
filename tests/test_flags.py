@@ -55,6 +55,11 @@ def test_flag_temperature():
     assert out["T_unreliable"].tolist() == [False, True, False]
 
 
+def test_flag_fit_quality():
+    out = flags.flag_fit_quality(pd.DataFrame({"r2": [0.9989, 0.99, 0.9899, np.nan]}))
+    assert out["low_r2"].tolist() == [False, False, True, False]  # no split (NaN): not flagged
+
+
 # ---------- full data (skipped until `python -m pemwe.flags` has been run) ----------
 
 needs_full = pytest.mark.skipif(not config.CURVES_PARQUET.exists(), reason="run `python -m pemwe.flags` first")
@@ -153,3 +158,12 @@ def test_full_temperature_flags(full):
     real_dips = c[((c["loop"].isin([141, 142])) | ((c["tech"] == 5) & (c["loop"] == 98)))]
     # loops 141 and 142 (both techniques, 3 cycles: 12 curves) and technique 5, loop 98 (3 cycles): 15 curves
     assert len(real_dips) == 15 and not real_dips["T_unreliable"].any()  # real dips keep their temperature
+
+
+@needs_full
+def test_full_low_r2(full):
+    c = full["curves"]
+    assert int((c["low_r2"] & c["clean"]).sum()) == 17  # 17 of the 1,561 clean splits (step 4 plan)
+    worst = c.loc[c["r2"].idxmin()]
+    assert (worst["tech"], worst["loop"], worst["cyc"]) == (5, 98, 0) and worst["low_r2"]  # R² 0.872
+    assert not c.loc[c["reason"] != "ok", "low_r2"].any()

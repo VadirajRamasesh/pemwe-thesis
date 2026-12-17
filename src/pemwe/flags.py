@@ -13,6 +13,7 @@ data/processed/curves.parquet (one row per check-up curve: the split plus flags)
 - event: the events behind these flags.
 - T_unreliable (step 4b): at least one reading of the curve falls in a cold spell (config.COLD_SPELLS_H), where
   the temperature sensor is wrong. Real temperature dips (loops 141 to 142; technique 5, loop 98) are not flagged.
+- low_r2 (step 4d): the Tafel fit's R² is below 0.99 (config.LOW_R2). Flag only; the split is kept.
 Event flags mark curves for checking and scoring; they are not model inputs.
 """
 import numpy as np
@@ -94,6 +95,13 @@ def flag_temperature(curves: pd.DataFrame, readings: pd.DataFrame) -> pd.DataFra
     return out
 
 
+def flag_fit_quality(curves: pd.DataFrame) -> pd.DataFrame:
+    """Add low_r2: True where the Tafel fit's R² is below config.LOW_R2 (curves without a split: False)."""
+    out = curves.copy()
+    out["low_r2"] = out["r2"] < config.LOW_R2
+    return out
+
+
 def window_counts(raw_t: pd.Series, readings: pd.DataFrame, curves: pd.DataFrame) -> pd.DataFrame:
     """Rows per window: raw rows by their own time; readings, curves and splits by available_at."""
     cut = config.T_CLEAN_MAX_H
@@ -124,6 +132,7 @@ def build_curves(raw_t, checkup_raw: pd.DataFrame, readings: pd.DataFrame, split
     curves.insert(curves.columns.get_loc("available_at") + 1, "clean", curves["available_at"] < config.T_CLEAN_MAX_H)
     curves = flag_curves(curves, events)
     curves = flag_temperature(curves, readings)
+    curves = flag_fit_quality(curves)
     return curves, events
 
 
@@ -152,6 +161,8 @@ def main() -> None:
     print(f"  clean-window readings below 60 C outside the spells: {len(odd)}")
     print(f"  curves flagged T_unreliable: {int(curves['T_unreliable'].sum())} "
           f"({int((curves['T_unreliable'] & curves['clean']).sum())} in the clean window)")
+    low = curves["low_r2"]
+    print(f"Tafel fits with R2 < {config.LOW_R2}: {int(low.sum())} ({int((low & curves['clean']).sum())} in the clean window)")
     print("Rows per window (clean: before 13,600 h):")
     print(window_counts(raw_t, readings, curves).to_string())
     print(f"Saved: {config.CURVES_PARQUET} and {config.EVENTS_PARQUET.name}")

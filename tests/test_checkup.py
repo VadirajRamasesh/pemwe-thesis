@@ -129,6 +129,7 @@ def test_eis_from_another_run_is_not_used():
     assert r["eis_other_run"]
     assert r["run"] != r["run_eis"]
     assert np.isnan(r["HFR"])
+    assert np.isnan(r["wait_s"])
 
 
 def test_available_at():
@@ -140,6 +141,14 @@ def test_available_at():
     assert out.loc[0, "available_at"] == pytest.approx(t_end_eis)
     assert out.loc[0, "t"] < out.loc[0, "available_at"]  # t is the middle of the voltage tail, earlier
     assert out.loc[1, "available_at"] == pytest.approx(2.0 + 29 * SECOND)  # no EIS: the hold's last row
+
+
+def test_wait_s():
+    df = pd.concat([hold(1.0, 30), sweep(1.01, F, RE, IM), hold(2.0, 30, loop=1)])
+    out = checkup.join_readings(checkup.hold_readings(df), checkup.hfr_readings(df)).set_index("loop")
+    # hold's last row at 1.0 h + 29 s; first EIS point (f > 0) at 1.01 h + 6 s (0.01 h = 36 s)
+    assert out.loc[0, "wait_s"] == pytest.approx(36 + 6 - 29)
+    assert np.isnan(out.loc[1, "wait_s"])  # no EIS
 
 
 # ---------- full data (skipped until `python -m pemwe.checkup` has been run) ----------

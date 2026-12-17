@@ -76,6 +76,9 @@ COLD_SPELLS_H = [(8_039.206, 8_474.9), (8_786.2, 8_786.4), (9_548.8, 9_761.4)]
 # first after: 5,610.54 h). A real dip, not a sensor error.
 EVENT_RAW_INTERVALS_H = {5_609: (5_609.3, 5_610.6)}
 
+# Step 4d: a Tafel fit with R² below this is flagged (low_r2), never dropped.
+LOW_R2 = 0.99
+
 # Output of step 4: one row per check-up curve (the split plus flags), and the event table.
 CURVES_PARQUET = PROCESSED_DIR / "curves.parquet"
 EVENTS_PARQUET = PROCESSED_DIR / "events.parquet"

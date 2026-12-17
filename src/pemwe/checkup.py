@@ -14,6 +14,9 @@ Rules:
   An EIS from another run than its hold is not used (eis_other_run); this happens where labels repeat (loop 264).
 - available_at = the time of the last raw row under the hold's label or its EIS's label (all pieces and sweeps):
   only from then on is the reading final. Every forecast cut-off is applied to available_at, never to t.
+- wait_s (step 4d) = the wait before the EIS, in s: from the last row of the hold piece used to the first point of
+  the sweep used. During it the cell stays at the hold's current. Empty if there is no EIS or it comes from
+  another run.
 """
 import numpy as np
 import pandas as pd
@@ -67,7 +70,7 @@ def hold_readings(df: pd.DataFrame) -> pd.DataFrame:
     counts = hold.groupby(KEYS).agg(
         n_hold_rows=("t", "size"), n_hold_pieces=("piece", "nunique"), hold_end=("t", "max")
     )
-    out = out.join(counts).drop(columns=["t_first", "t_last"]).reset_index()
+    out = out.join(counts).drop(columns=["t_first"]).rename(columns={"t_last": "hold_last"}).reset_index()
     out["odd_hold"] = out["n_hold_rows"] != config.HOLD_ROWS
     return out
 
@@ -93,6 +96,7 @@ def hfr_readings(df: pd.DataFrame) -> pd.DataFrame:
     out["first_point_positive"] = g["neg_ImZ"].first() >= 0
     out["run_eis"] = g["run"].first()
     out["eis_end"] = df[df["step"] % 2 == 1].groupby(KEYS)["t"].max()  # last row of the label, f = 0 rows included
+    out["sweep_start"] = g["t"].first()  # first point (f > 0) of the sweep used
     out["HFR"] = hfr_ohm * config.CELL_AREA_CM2 * 1000
     out["f_cross"] = first["prev_f"] + w * (first["f"] - first["prev_f"])
     out = out.reset_index()
@@ -107,7 +111,8 @@ def join_readings(holds: pd.DataFrame, hfr: pd.DataFrame) -> pd.DataFrame:
     out.insert(out.columns.get_loc("t") + 1, "available_at", out[["hold_end", "eis_end"]].max(axis=1))
     out["eis_other_run"] = out["run_eis"].notna() & (out["run_eis"] != out["run"])
     out.loc[out["eis_other_run"], ["HFR", "f_cross"]] = np.nan  # an EIS from another run is not this hold's
-    return out.drop(columns=["hold_end", "eis_end"]).reset_index(drop=True)
+    out["wait_s"] = ((out["sweep_start"] - out["hold_last"]) * 3600).where(~out["eis_other_run"])
+    return out.drop(columns=["hold_end", "eis_end", "hold_last", "sweep_start"]).reset_index(drop=True)
 
 
 def main() -> None:
@@ -131,6 +136,9 @@ def main() -> None:
     print(f"Sweeps with a positive first point (skipped): {int(out['first_point_positive'].sum())}")
     print(f"EIS from another run than its hold (HFR not used): {int(out['eis_other_run'].sum())}")
     print(f"EIS without a hold: {len(no_hold)}")
+    w = out["wait_s"]
+    print(f"Wait before the EIS (s): median {w.median():.1f}, 95th percentile {w.quantile(0.95):.0f}, "
+          f"max {w.max():.0f}, negative {int((w < 0).sum())}, empty {int(w.isna().sum())}")
     if len(no_hold):
         print(no_hold[KEYS].to_string(index=False))
     early = out[(out["tech"] == 3) & (out["cyc"] == 2) & (out["i_set"] == 3.0) & (out["loop"] <= 1)]
