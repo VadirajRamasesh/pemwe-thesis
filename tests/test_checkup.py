@@ -153,6 +153,28 @@ def test_wait_s():
 
 # ---------- full data (skipped until `python -m pemwe.checkup` has been run) ----------
 
+def test_crossing_never_spans_runs():
+    """Review of steps 3b to 5, failure 1 (more5.py): a descending sweep interrupted by another label must not
+    join points of two physical runs into one HFR crossing (it gave HFR 140.0 and no flag)."""
+    df = pd.DataFrame({"tech": [3, 3, 5, 3], "loop": 0, "cyc": 0, "step": [0, 1, 0, 1], "i": 1.0, "V": 2.0,
+                       "T": 80.0, "t": [1.0, 1.01, 2.0, 3.0], "f": [0, 2000, 0, 1000], "ReZ": [0, 0.03, 0, 0.04],
+                       "neg_ImZ": [0, -0.001, 0, 0.001]})
+    assert checkup.physical_runs(df).tolist() == [0, 0, 1, 2]
+    r = checkup.join_readings(checkup.hold_readings(df), checkup.hfr_readings(df))
+    r = r[r["tech"] == 3].iloc[0]
+    assert np.isnan(r["HFR"]) and r["n_eis_sweeps"] == 2  # one sweep per run, neither crosses zero on its own
+
+
+def test_hold_piece_never_spans_runs():
+    """Two runs of one hold label less than 1.5 s apart (another label in between) are two pieces, not one."""
+    df = pd.concat([rows([0, SECOND], 0, V=1.0), rows([1.5 * SECOND], 0, tech=5, V=9.0),
+                    rows([2 * SECOND, 3 * SECOND], 0, V=2.0)], ignore_index=True)
+    assert checkup.physical_runs(df).tolist() == [0, 0, 1, 2, 2]
+    h = checkup.hold_readings(df)
+    h3 = h[h["tech"] == 3].iloc[0]
+    assert h3["n_hold_pieces"] == 2 and h3["n_tail"] == 2
+
+
 needs_full = pytest.mark.skipif(
     not config.CHECKUP_PARQUET.exists(), reason="run `python -m pemwe.checkup` first"
 )

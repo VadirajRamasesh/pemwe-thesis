@@ -127,6 +127,16 @@ def test_non_finite_result_gives_no_split():
     assert np.isnan(r["rest"])
 
 
+def test_missing_e_rev_gives_no_split():
+    """Review of steps 3b to 5, failure 2: a missing E_rev at a fitted step or at the 3 A/cm² step stops the split."""
+    assert split.split_curves(curve().assign(e=config.E_REV_V), "e").iloc[0]["reason"] == "ok"
+    for step in (0, 18, 58):  # first and last fitted low step, the 3 A/cm² step
+        df = curve().assign(e=config.E_REV_V)
+        df.loc[df["step"] == step, "e"] = np.nan
+        r = split.split_curves(df, "e").iloc[0]
+        assert r["reason"] == "missing E_rev" and np.isnan(r["catalyst"])
+
+
 def check_up(noise=(None, None, None), drop_cycle=None):
     """Three made-up curves (cycles 0 to 2) of one check-up; cycle k starts k hours later."""
     parts = []
@@ -184,6 +194,18 @@ def test_full_reference_splits(full, loop, V, resistance, catalyst, rest, tafel)
     assert r["catalyst"] == pytest.approx(catalyst, abs=0.0005)
     assert r["rest"] == pytest.approx(rest, abs=0.0005)
     assert r["tafel_mV_dec"] == pytest.approx(tafel, abs=0.05)
+
+
+@needs_full
+def test_full_missing_e_rev_review_case():
+    """Review failure 2 (a), audit5.py: technique 3, loop 1, cycle 2 with E_rev = 1.18 V as a column and NaN at
+    step 0 gave reason ok, n_low 10, catalyst 0.317578 V and R² 0.475 instead of 0.360884 V."""
+    rd = pd.read_parquet(config.CHECKUP_PARQUET)
+    a = rd[(rd["tech"] == 3) & (rd["loop"] == 1) & (rd["cyc"] == 2)].assign(e=config.E_REV_V)
+    assert split.split_curves(a, "e").iloc[0]["catalyst"] == pytest.approx(0.360884, abs=1e-6)
+    a.loc[a["step"] == 0, "e"] = np.nan
+    r = split.split_curves(a, "e").iloc[0]
+    assert r["reason"] == "missing E_rev" and np.isnan(r["catalyst"])
 
 
 @needs_full

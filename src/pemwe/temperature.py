@@ -38,7 +38,7 @@ STEP = ["tech", "cyc", "step"]           # one check-up step of one curve type, 
 PARTS = ["V", "HFR", "resistance", "catalyst", "rest", "catalyst_T", "rest_T"]  # slopes are measured for these
 CORRECTABLE = ["resistance", "catalyst", "rest", "catalyst_T", "rest_T"]          # these may be corrected to 80 °C
 MIN_T_RATIO = 2.0                        # a slope is clear if it is more than this many standard errors from zero
-T_SPLIT_COLS = {"fixed": "fixed_T", "catalyst": "catalyst_T", "rest": "rest_T",
+T_SPLIT_COLS = {"reason": "reason_T", "fixed": "fixed_T", "catalyst": "catalyst_T", "rest": "rest_T",
                 "tafel_mV_dec": "tafel_mV_dec_T", "r2": "r2_T"}
 
 
@@ -85,7 +85,7 @@ def loop_pairs(curves: pd.DataFrame, cutoff_h: float) -> pd.DataFrame:
     Only curves that are split, have a reliable temperature, carry no event flag and are available before the
     cut-off. The column loop holds the later loop of each pair.
     """
-    use = ((curves["reason"] == "ok") & ~curves["T_unreliable"] & ~curves["event_overlap"]
+    use = ((curves["reason"] == "ok") & (curves["reason_T"] == "ok") & ~curves["T_unreliable"] & ~curves["event_overlap"]
            & ~curves["first_after_event"] & (curves["available_at"] < cutoff_h))
     cols = ["T_used"] + PARTS
     later = curves.loc[use, CURVE + cols]

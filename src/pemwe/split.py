@@ -85,14 +85,15 @@ def split_curves(readings: pd.DataFrame, e_rev: str | None = None) -> pd.DataFra
     low["has_V"] = np.isfinite(low["V"])
     low["pos_i"] = np.isfinite(low["i"]) & (low["i"] > 0)
     low["has_hfr"] = np.isfinite(low["HFR_used"])
-    usable = low["has_V"] & low["pos_i"] & low["has_hfr"]
-    checks = low.groupby(CURVE)[["has_V", "pos_i", "has_hfr", "hfr_filled"]].sum()
-    checks.columns = ["n_low_V", "n_low_pos_i", "n_low_hfr", "n_hfr_filled"]
+    low["has_erev"] = np.isfinite(low[e_rev]) if e_rev else True  # step 5b: no fit with a missing E_rev
+    usable = low["has_V"] & low["pos_i"] & low["has_hfr"] & low["has_erev"]
+    checks = low.groupby(CURVE)[["has_V", "pos_i", "has_hfr", "has_erev", "hfr_filled"]].sum()
+    checks.columns = ["n_low_V", "n_low_pos_i", "n_low_hfr", "n_low_erev", "n_hfr_filled"]
     fit = tafel_fit(low[usable], e_rev)
     inputs = readings[(readings["i_set"] <= config.TAFEL_I_SET_MAX + 1e-9) | (readings["i_set"] == SPLIT_I_SET)]
     n_runs = inputs.groupby(CURVE)["run"].nunique().rename("n_runs")
     out = curves.join(top).join(checks).join(fit).join(n_runs)
-    counts = ["n_low_V", "n_low_pos_i", "n_low_hfr", "n_hfr_filled", "n_low", "n_runs"]
+    counts = ["n_low_V", "n_low_pos_i", "n_low_hfr", "n_low_erev", "n_hfr_filled", "n_low", "n_runs"]
     out[counts] = out[counts].fillna(0).astype(int)  # a curve with no low steps at all gets 0, not empty
 
     # Checks in order of priority: a curve that fails several gets the reason of the first one.
@@ -103,6 +104,7 @@ def split_curves(readings: pd.DataFrame, e_rev: str | None = None) -> pd.DataFra
         ("missing low-step hold", out["n_low_V"] < N_LOW),
         ("non-positive current", ~top_i_ok | (out["n_low_pos_i"] < N_LOW)),
         ("missing low-step HFR", out["n_low_hfr"] < N_LOW),
+        ("missing E_rev", (out["n_low_erev"] < N_LOW) | ~np.isfinite(out[e_rev] if e_rev else config.E_REV_V)),
         ("mixed runs", out["n_runs"] > 1),
     ]
     out["reason"] = "ok"
@@ -119,7 +121,7 @@ def split_curves(readings: pd.DataFrame, e_rev: str | None = None) -> pd.DataFra
     ok = out["reason"] == "ok"
     parts = ["fixed", "resistance", "catalyst", "rest", "tafel_mV_dec", "a", "b", "r2"]
     out.loc[~ok, parts] = np.nan
-    return out.drop(columns=["n_low_V", "n_low_pos_i", "n_low_hfr"]).reset_index()
+    return out.drop(columns=["n_low_V", "n_low_pos_i", "n_low_hfr", "n_low_erev"]).reset_index()
 
 
 CHECKUP = ["tech", "loop"]  # one check-up: three curves (cycles 0 to 2) of one technique in one loop
@@ -160,8 +162,9 @@ def main() -> None:
     s3.to_parquet(config.SPLIT_3C_PARQUET, index=False)
 
     ok = out["reason"] == "ok"
-    clean = out["t"] < config.T_CLEAN_MAX_H
-    print(f"Curves: {len(out):,}; split: {int(ok.sum()):,} ({int((ok & clean).sum()):,} before {config.T_CLEAN_MAX_H:,} h)")
+    clean = out["t"] < config.T_CLEAN_MAX_H  # by t: historical count only (cut-offs use available_at)
+    print(f"Curves: {len(out):,}; split: {int(ok.sum()):,} ({int((ok & clean).sum()):,} with t before "
+          f"{config.T_CLEAN_MAX_H:,} h; by t, historical)")
     print("No split:", out.loc[~ok, "reason"].value_counts().to_dict())
     print(f"Curves with a filled low-step HFR: {int((out['n_hfr_filled'] > 0).sum())}")
     ref = out[(out["tech"] == 3) & (out["cyc"] == 2) & out["loop"].isin([1, 260])]

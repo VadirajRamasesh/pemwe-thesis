@@ -9,7 +9,8 @@ Rules:
   high to low frequency, linearly interpolated, x 4 cm². A positive first point (an artefact at 10 kHz) is skipped
   and flagged. The EIS at step s belongs to the hold at step s - 1.
 - If one label (tech, loop, cyc, step) holds more than one run (restarts, relabelled runs), the longest piece is
-  used. The other pieces are kept out of the reading but counted in the flag columns.
+  used. The other pieces are kept out of the reading but counted in the flag columns. A piece or sweep never
+  spans two physical runs (step 5b), and an HFR crossing is only read between two points of the same run.
 - A physical run is a stretch of rows in file order with the same (tech, loop, cyc) and rising step numbers.
   An EIS from another run than its hold is not used (eis_other_run); this happens where labels repeat (loop 264).
 - available_at = the time of the last raw row under the hold's label or its EIS's label (all pieces and sweeps):
@@ -52,7 +53,8 @@ def hold_readings(df: pd.DataFrame) -> pd.DataFrame:
     """One row per hold: means of the last 10 rows of its longest piece, plus flag columns."""
     df = df.assign(run=physical_runs(df).to_numpy())  # needs all check-up rows, in file order
     hold = df[df["step"] % 2 == 0].copy()
-    hold["new_piece"] = hold.groupby(KEYS)["t"].diff() * 3600 > PIECE_GAP_S
+    new_run = hold.groupby(KEYS)["run"].diff().fillna(0) != 0
+    hold["new_piece"] = (hold.groupby(KEYS)["t"].diff() * 3600 > PIECE_GAP_S) | new_run
     hold["piece"] = hold.groupby(KEYS)["new_piece"].cumsum()
     used = pick_longest(hold, "piece", "n_piece_rows")
     tail = used[used.groupby(KEYS).cumcount(ascending=False) < config.HOLD_TAIL_ROWS]
@@ -82,12 +84,14 @@ def hfr_readings(df: pd.DataFrame) -> pd.DataFrame:
     """
     df = df.assign(run=physical_runs(df).to_numpy())  # needs all check-up rows, in file order
     eis = df[(df["step"] % 2 == 1) & (df["f"] > 0)].copy()
-    eis["new_sweep"] = eis.groupby(KEYS)["f"].diff() > 0
+    new_run = eis.groupby(KEYS)["run"].diff().fillna(0) != 0
+    eis["new_sweep"] = (eis.groupby(KEYS)["f"].diff() > 0) | new_run
     eis["sweep"] = eis.groupby(KEYS)["new_sweep"].cumsum()
     sw = pick_longest(eis, "sweep", "n_eis_points")
     g = sw.groupby(KEYS)
     sw["prev_f"], sw["prev_re"], sw["prev_im"] = g["f"].shift(), g["ReZ"].shift(), g["neg_ImZ"].shift()
-    crosses = (sw["prev_im"] < 0) & (sw["neg_ImZ"] >= 0)  # below zero before, zero or above now
+    same_run = g["run"].shift() == sw["run"]  # never read a crossing between two runs
+    crosses = (sw["prev_im"] < 0) & (sw["neg_ImZ"] >= 0) & same_run  # below zero before, zero or above now
     first = sw[crosses].groupby(KEYS).head(1).set_index(KEYS)
     w = -first["prev_im"] / (first["neg_ImZ"] - first["prev_im"])
     hfr_ohm = first["prev_re"] + w * (first["ReZ"] - first["prev_re"])
@@ -124,14 +128,15 @@ def main() -> None:
 
     no_hold = hfr.merge(holds[KEYS], on=KEYS, how="left", indicator=True).query("_merge == 'left_only'")
     no_hfr = out["HFR"].isna()
-    clean = out["t"] < config.T_CLEAN_MAX_H
+    clean = out["t"] < config.T_CLEAN_MAX_H  # by t: historical counts only (cut-offs use available_at)
     print(f"Readings: {len(out):,} from {out.groupby(['tech', 'loop', 'cyc']).ngroups:,} curves")
     print(f"Odd-length holds: {int(out['odd_hold'].sum())}")
     print(
         f"Readings without HFR: {int(no_hfr.sum())} "
-        f"({int((no_hfr & clean).sum())} before {config.T_CLEAN_MAX_H:,} h, "
+        f"({int((no_hfr & clean).sum())} with t before {config.T_CLEAN_MAX_H:,} h, "
         f"{int((no_hfr & (out['i_set'] == 0.01)).sum())} at 0.01 A/cm2, "
-        f"{int((no_hfr & clean & (out['i_set'] == 3.0)).sum())} at 3 A/cm2 before {config.T_CLEAN_MAX_H:,} h)"
+        f"{int((no_hfr & clean & (out['i_set'] == 3.0)).sum())} at 3 A/cm2 with t before {config.T_CLEAN_MAX_H:,} h; "
+        f"counts by t are historical, cut-offs use available_at)"
     )
     print(f"Sweeps with a positive first point (skipped): {int(out['first_point_positive'].sum())}")
     print(f"EIS from another run than its hold (HFR not used): {int(out['eis_other_run'].sum())}")

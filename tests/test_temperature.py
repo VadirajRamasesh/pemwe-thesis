@@ -104,7 +104,7 @@ def test_fit_slope_matches_polyfit_clusters_and_leave_one_out():
 
 def made_up_curves():
     c = pd.DataFrame({
-        "tech": [3, 3, 3, 3, 5], "loop": [1, 2, 4, 5, 2], "cyc": 2, "reason": "ok",
+        "tech": [3, 3, 3, 3, 5], "loop": [1, 2, 4, 5, 2], "cyc": 2, "reason": "ok", "reason_T": "ok",
         "T_unreliable": False, "event_overlap": False, "first_after_event": False,
         "available_at": [50.0, 100.0, 200.0, 250.0, 110.0], "t": [49.0, 99.0, 199.0, 249.0, 109.0],
         "T_used": [80.0, 79.0, 78.0, 80.0, 75.0],
@@ -156,6 +156,18 @@ def full():
         "slopes": pd.read_parquet(config.SLOPES_PARQUET),
         "curves_80": pd.read_parquet(config.CURVES_80_PARQUET),
     }
+
+
+@needs_full
+def test_full_missing_temperature_review_case(full):
+    """Review failure 2 (b): technique 3, loop 1, cycle 2 with T = NaN at step 0 gave catalyst_T 0.310881 V
+    instead of 0.351311 V."""
+    rd = full["readings"]
+    b = rd[(rd["tech"] == 3) & (rd["loop"] == 1) & (rd["cyc"] == 2)].copy()
+    assert temperature.split_t(b).iloc[0]["catalyst_T"] == pytest.approx(0.351311, abs=1e-6)
+    b.loc[b["step"] == 0, "T"] = np.nan
+    r = temperature.split_t(b).iloc[0]
+    assert r["reason_T"] == "missing E_rev" and np.isnan(r["catalyst_T"])
 
 
 @needs_full

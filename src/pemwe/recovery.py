@@ -46,13 +46,23 @@ def recovery_pairs(parts: pd.DataFrame) -> pd.DataFrame:
     m = parts[parts["tech"] == 3].merge(parts[parts["tech"] == 5], on=["loop", "cyc"], suffixes=("_3", "_5"))
     out = m[["loop", "cyc"]].copy()
     out["available_at"] = m[["available_at_3", "available_at_5"]].max(axis=1)
+    # the three-cycle difference is final only once both check-ups are complete (empty if either is not)
+    out["available_at_3c"] = m[["available_at_3c_3", "available_at_3c_5"]].max(axis=1, skipna=False)
     for part in PARTS:
         out[part] = m[part + "_5"] - m[part + "_3"]
     return out
 
 
 def recovery_table(parts: pd.DataFrame, cutoff_h: float) -> pd.DataFrame:
-    """r_hat per cycle and part: the median recovery of the pairs in `parts` (all available before the cut-off)."""
+    """r_hat per cycle and part: the median recovery of the pairs in `parts` (all available before the cut-off).
+
+    `parts` must be the block of this one cut-off (as parts_at returns it), with one row per curve.
+    """
+    blocks = parts["cutoff_h"].unique()
+    if len(parts) and not (len(blocks) == 1 and blocks[0] == cutoff_h):
+        raise ValueError(f"parts must be the block of cut-off {cutoff_h} h only; it holds {sorted(blocks)}")
+    if parts.duplicated(CURVE).any():
+        raise ValueError("parts holds a curve (tech, loop, cyc) more than once")
     p = recovery_pairs(parts)
     rows = []
     for cyc in range(3):
@@ -116,7 +126,7 @@ def main() -> None:
     forecast_input.to_parquet(config.FORECAST_INPUT_PARQUET, index=False)
 
     k = check_15dec(curves_t)
-    print(f"15 Dec check (3 A/cm2, technique 5 - technique 3, t < 13,600 h): {k['n_pairs']} pairs in {k['n_loops']} loops; "
+    print(f"15 Dec check (3 A/cm2, technique 5 - technique 3, t < 13,600 h: by t, historical): {k['n_pairs']} pairs in {k['n_loops']} loops; "
           f"median {k['median_dV_mV']:+.2f} mV (then -2.9); lower in {k['loops_lower']} of {k['n_loops']} loops (then 247 of 258); "
           f"resistance {k['median_dres_mV']:+.2f} mV (then about -0.8); temperature {k['median_dT_K']:+.2f} K (then 0.04)")
     show = r_hat.assign(r_hat_mV=1000 * r_hat["r_hat"]).pivot_table(index=["cutoff_h", "part"], columns="cyc", values="r_hat_mV")

@@ -60,6 +60,24 @@ def test_missing_three_cycle_value_drops_only_that_pair():
     assert t.loc[(0, "catalyst_3c"), "n_pairs"] == 1 and t.loc[(0, "resistance"), "n_pairs"] == 2
 
 
+def test_recovery_table_refuses_wrong_blocks_and_duplicates():
+    parts = made_up_parts()
+    with pytest.raises(ValueError, match="block"):
+        recovery.recovery_table(parts, 2000)  # the block of another cut-off
+    with pytest.raises(ValueError, match="block"):
+        recovery.recovery_table(pd.concat([parts, parts.assign(cutoff_h=2000)]), 1000)  # two blocks mixed
+    with pytest.raises(ValueError, match="more than once"):
+        recovery.recovery_table(pd.concat([parts, parts.iloc[:1]]), 1000)  # a curve twice
+
+
+def test_pair_available_at_3c_waits_for_both_check_ups():
+    parts = made_up_parts()
+    p = recovery.recovery_pairs(parts).set_index(["loop", "cyc"])
+    assert p.loc[(1, 0), "available_at_3c"] == 56.0  # technique 3's check-up at 54 h, technique 5's at 56 h
+    parts.loc[(parts["tech"] == 3) & (parts["loop"] == 2), "available_at_3c"] = np.nan
+    assert np.isnan(recovery.recovery_pairs(parts).set_index(["loop", "cyc"]).loc[(2, 0), "available_at_3c"])
+
+
 def test_recovered_shifts_technique_3_only():
     parts = made_up_parts()
     out = recovery.recovered(parts, recovery.recovery_table(parts, 1000))
