@@ -91,8 +91,8 @@ Read this file and DECISIONS.md at the start of every session.
 
 - No neural networks.
 - No fit may use data after its cut-off. A test must prove it.
-- Every cut-off is applied to `available_at` (the time a reading or split is final: the last raw row of its hold and EIS labels, all pieces and sweeps), never to `t` (the time of the voltage hold, minutes earlier). `tests/test_no_peeking.py` proves it for steps 2 to 4c.
-- A forecast at a cut-off uses only the rows of `curves_80.parquet` for that cut-off (temperature slopes from data before the cut-off only).
+- Every cut-off is applied to `available_at` (the time a reading or split is final: the last raw row of its hold and EIS labels, all pieces and sweeps), never to `t` (the time of the voltage hold, minutes earlier). `tests/test_no_peeking.py` proves it for steps 2 to 5.
+- A forecast at a cut-off uses only the rows of `forecast_input.parquet` for that cut-off (step 5: the `curves_80.parquet` parts, with temperature slopes from data before the cut-off only, on the recovered level, with R̂ from pairs before the cut-off only).
 - Chemistry data: cross-check only.
 - Never mix datasets.
 - Scoring only up to 13,600 h.
@@ -115,4 +115,5 @@ Read this file and DECISIONS.md at the start of every session.
 - Step 3, the voltage split: `python -m pemwe.split` (under 1 s; writes `data/processed/split.parquet`, and `split_3c.parquet` with the three-cycle catalyst part)
 - Step 4a and 4b, clean window, event and temperature flags: `python -m pemwe.flags` (about 1 s; writes `data/processed/curves.parquet` and `events.parquet`)
 - Step 4c, the temperature effect: `python -m pemwe.temperature` (under 1 s; writes `data/processed/curves_t.parquet`, `t_slopes.parquet` and `curves_80.parquet`)
+- Step 5, recovery after start-stop: `python -m pemwe.recovery` (under 1 s; writes `data/processed/recovery.parquet` and `forecast_input.parquet`)
 - Run the tests: `python -m pytest` (each full-data test is skipped until the step it checks has been run)

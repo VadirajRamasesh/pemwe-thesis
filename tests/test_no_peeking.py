@@ -5,14 +5,15 @@ is left. Every full-data reading, split and three-cycle split with available_at 
 for every cut-off the forecasts use, and also for a cut-off in the middle of an EIS sweep (76.25 h: loop 1's
 3 A/cm² sweep runs from about 76.24 to 76.32 h).
 
-Step 4c: at each forecast cut-off (and 13,600 h), all raw rows are cut at t < c and steps 2 to 4c are run on what
-is left: every curve with available_at < c (flags, substituted temperature, E_rev(T) split), the temperature
-slopes of that cut-off and its parts corrected to 80 °C must come out exactly the same as from the full data.
+Steps 4c and 5: at each forecast cut-off (and 13,600 h), all raw rows are cut at t < c and steps 2 to 5 are run on
+what is left: every curve with available_at < c (flags, substituted temperature, E_rev(T) split), the temperature
+slopes of that cut-off, its parts corrected to 80 °C, its recovery r_hat and its forecast input (recovered level)
+must come out exactly the same as from the full data.
 """
 import pandas as pd
 import pytest
 
-from pemwe import checkup, config, flags, split, temperature
+from pemwe import checkup, config, flags, recovery, split, temperature
 
 CUTS = [76.25, 1000, 2000, 5000, config.T_CLEAN_MAX_H]
 
@@ -52,27 +53,29 @@ def raw_t():
     return pd.read_parquet(config.EC_PARQUET, columns=["t"])["t"]
 
 
-def steps_4_to_4c(raw, raw_t, readings, splits, _three_cycle=None):
+def steps_4_to_5(raw, raw_t, readings, splits, three_cycle):
     curves, _ = flags.build_curves(raw_t, raw, readings, splits)
-    return temperature.build(readings, curves)
+    curves_t, slopes, curves_80 = temperature.build(readings, curves)
+    return (curves_t, slopes, curves_80) + recovery.build(curves_t, curves_80, three_cycle)
 
 
 @pytest.fixture(scope="module")
 def full_4c(raw, raw_t, full):
-    return steps_4_to_4c(raw, raw_t, *full)
+    return steps_4_to_5(raw, raw_t, *full)
 
 
 @needs_full
 @pytest.mark.parametrize("cut", config.CUTOFFS_H + [config.T_CLEAN_MAX_H])
-def test_no_peeking_temperature(raw, raw_t, full_4c, cut):
+def test_no_peeking_temperature_and_recovery(raw, raw_t, full_4c, cut):
     cut_raw = raw[raw["t"] < cut]
-    curves_t, slopes, curves_80 = steps_4_to_4c(cut_raw, raw_t[raw_t < cut], *steps_2_and_3(cut_raw))
-    full_curves_t, full_slopes, full_curves_80 = full_4c
+    curves_t, slopes, curves_80, r_hat, forecast_input = steps_4_to_5(cut_raw, raw_t[raw_t < cut], *steps_2_and_3(cut_raw))
+    full_curves_t, full_slopes, full_curves_80, full_r_hat, full_forecast_input = full_4c
     expected = full_curves_t[full_curves_t["available_at"] < cut].set_index(split.CURVE).sort_index()
     got = curves_t.set_index(split.CURVE).reindex(expected.index)
     assert len(expected) > 0
     pd.testing.assert_frame_equal(got, expected, check_dtype=False)
-    for got_table, full_table in [(slopes, full_slopes), (curves_80, full_curves_80)]:
+    for got_table, full_table in [(slopes, full_slopes), (curves_80, full_curves_80), (r_hat, full_r_hat),
+                                  (forecast_input, full_forecast_input)]:
         mine = full_table[full_table["cutoff_h"] == cut].reset_index(drop=True)
         assert len(mine) > 0
         pd.testing.assert_frame_equal(got_table[got_table["cutoff_h"] == cut].reset_index(drop=True), mine,

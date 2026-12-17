@@ -101,3 +101,8 @@ T_SUB_LOOPS = 5
 CURVES_T_PARQUET = PROCESSED_DIR / "curves_t.parquet"
 SLOPES_PARQUET = PROCESSED_DIR / "t_slopes.parquet"
 CURVES_80_PARQUET = PROCESSED_DIR / "curves_80.parquet"
+
+# Output of step 5: the recovery after start-stop per cut-off and cycle, and the forecast input (every part at
+# 80 °C and on the recovered level, per cut-off).
+RECOVERY_PARQUET = PROCESSED_DIR / "recovery.parquet"
+FORECAST_INPUT_PARQUET = PROCESSED_DIR / "forecast_input.parquet"
