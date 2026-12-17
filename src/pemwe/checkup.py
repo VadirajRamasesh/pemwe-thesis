@@ -10,6 +10,8 @@ Rules:
   and flagged. The EIS at step s belongs to the hold at step s - 1.
 - If one label (tech, loop, cyc, step) holds more than one run (restarts, relabelled runs), the longest piece is
   used. The other pieces are kept out of the reading but counted in the flag columns.
+- available_at = the time of the last raw row under the hold's label or its EIS's label (all pieces and sweeps):
+  only from then on is the reading final. Every forecast cut-off is applied to available_at, never to t.
 """
 import numpy as np
 import pandas as pd
@@ -51,7 +53,9 @@ def hold_readings(df: pd.DataFrame) -> pd.DataFrame:
         t_last=("t", "max"),
     )
     out["tail_s"] = (out["t_last"] - out["t_first"]) * 3600
-    counts = hold.groupby(KEYS).agg(n_hold_rows=("t", "size"), n_hold_pieces=("piece", "nunique"))
+    counts = hold.groupby(KEYS).agg(
+        n_hold_rows=("t", "size"), n_hold_pieces=("piece", "nunique"), hold_end=("t", "max")
+    )
     out = out.join(counts).drop(columns=["t_first", "t_last"]).reset_index()
     out["odd_hold"] = out["n_hold_rows"] != config.HOLD_ROWS
     return out
@@ -75,6 +79,7 @@ def hfr_readings(df: pd.DataFrame) -> pd.DataFrame:
     out = sw.groupby(KEYS).agg(n_eis_points=("n_eis_points", "first"))
     out["n_eis_sweeps"] = eis.groupby(KEYS)["sweep"].nunique()
     out["first_point_positive"] = g["neg_ImZ"].first() >= 0
+    out["eis_end"] = df[df["step"] % 2 == 1].groupby(KEYS)["t"].max()  # last row of the label, f = 0 rows included
     out["HFR"] = hfr_ohm * config.CELL_AREA_CM2 * 1000
     out["f_cross"] = first["prev_f"] + w * (first["f"] - first["prev_f"])
     out = out.reset_index()
@@ -83,10 +88,11 @@ def hfr_readings(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def join_readings(holds: pd.DataFrame, hfr: pd.DataFrame) -> pd.DataFrame:
-    """Put each hold and its EIS on one row, and add the set current density i_set (A/cm²)."""
+    """Put each hold and its EIS on one row; add the set current density i_set (A/cm²) and available_at (h)."""
     out = holds.merge(hfr, on=KEYS, how="left")
     out.insert(4, "i_set", np.asarray(config.I_SET)[out["step"] // 2])
-    return out.reset_index(drop=True)
+    out.insert(out.columns.get_loc("t") + 1, "available_at", out[["hold_end", "eis_end"]].max(axis=1))
+    return out.drop(columns=["hold_end", "eis_end"]).reset_index(drop=True)
 
 
 def main() -> None:

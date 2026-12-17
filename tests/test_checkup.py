@@ -120,6 +120,17 @@ def test_join():
     assert list(out.columns[:5]) == ["tech", "loop", "cyc", "step", "i_set"]
 
 
+def test_available_at():
+    t_end_eis = 1.01 + 5 * 6 * SECOND  # sweep(): 4 points and 2 f = 0 rows, 6 s apart; the last row counts
+    with_eis = pd.concat([hold(1.0, 30), sweep(1.01, F, RE, IM)])
+    no_eis = hold(2.0, 30, loop=1)
+    df = pd.concat([with_eis, no_eis])
+    out = checkup.join_readings(checkup.hold_readings(df), checkup.hfr_readings(df)).set_index("loop")
+    assert out.loc[0, "available_at"] == pytest.approx(t_end_eis)
+    assert out.loc[0, "t"] < out.loc[0, "available_at"]  # t is the middle of the voltage tail, earlier
+    assert out.loc[1, "available_at"] == pytest.approx(2.0 + 29 * SECOND)  # no EIS: the hold's last row
+
+
 # ---------- full data (skipped until `python -m pemwe.checkup` has been run) ----------
 
 needs_full = pytest.mark.skipif(
@@ -144,9 +155,9 @@ def test_full_early_values(full, loop, V, HFR):
 
 @needs_full
 def test_full_curve_counts(full):
-    """Complete technique 3, cycle 2 curves (all 30 steps) that end before each cut-off."""
+    """Complete technique 3, cycle 2 curves (all 30 steps) that are available before each cut-off."""
     c2 = full[(full["tech"] == 3) & (full["cyc"] == 2)]
-    per_loop = c2.groupby("loop").agg(n_steps=("step", "nunique"), t_end=("t", "max"))
+    per_loop = c2.groupby("loop").agg(n_steps=("step", "nunique"), t_end=("available_at", "max"))
     complete = per_loop[per_loop["n_steps"] == 30]
     counts = [int((complete["t_end"] < cut).sum()) for cut in (1000, 2000, 5000, config.T_CLEAN_MAX_H)]
     assert counts == [19, 39, 96, 261]

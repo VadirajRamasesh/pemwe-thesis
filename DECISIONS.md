@@ -26,6 +26,7 @@ Code that splits the cell voltage into resistance and catalyst parts, removes th
 | 2026-12-16 | Step 3: a missing HFR at a low step is filled with the HFR of the nearest low step of the same curve (on a tie, the higher current); counted in n_hfr_filled. No split if a low hold, the 3 A/cm² hold or its HFR is missing. |
 | 2026-12-16 | Temperature is not near-constant (correction by Vadi, checked): at 3 A/cm², technique 3, cycle 2, before 13,600 h, the cell block runs from 69.4 to 80.6 °C (5th to 95th percentile), and 10 curves are at 23.7 to 31.3 °C. Step 3 stores T with each split; step 4 handles the temperature effect (E_rev changes by about −0.85 mV/K) and flags the cold curves. |
 | 2026-12-17 | Step 3b (fixes after the independent Codex review of 5325cac): (1) HFR = first negative-to-positive −Im(Z) crossing; a positive first point (artefact at 10 kHz, 66 sweeps) is skipped and flagged in first_point_positive. Effect before 13,600 h: catalyst part at most 0.091 mV (23 curves), matching Codex. |
+| 2026-12-17 | Step 3b fix 2: every reading and split gets available_at = the time of the last raw row of its hold and EIS labels, all pieces and sweeps (the cautious choice, approved by Vadi); for a split, the latest of its curve. t stays (time of the voltage hold). Every forecast cut-off is applied to available_at, never to t. A permanent no-peeking test cuts the raw rows before processing (76.25 h mid-sweep, 1,000, 2,000, 5,000, 13,600 h) and checks every reading and split with available_at < cut is identical. With the old t rule it fails at 76.25 h; at the planned cut-offs the old rule happened not to leak. Curve counts by available_at: 19 / 39 / 96 / 261 (unchanged). |
 | Earlier | Scoring only up to 13,600 h. Cut-offs at 1,000, 2,000 and 5,000 h. No neural networks. Chemistry for cross-checks only. Datasets never mixed. Test rules fixed before any forecast (step 6). |
 
 ## Open
@@ -39,7 +40,7 @@ Code that splits the cell voltage into resistance and catalyst parts, removes th
 | 0 Set up the project | Done |
 | 1 Load the raw data file | Done: 10,152,317 rows, loops 0 to 409, 0.003 to 21,689.035 h, techniques 1 to 5 |
 | 2 Pick one reading per check-up step | Done (rebuilt from the handover): 71,959 readings from 2,402 curves; loop 0 1.9243 V, 122.70 mΩ·cm²; loop 1 1.9194 V, 120.26 mΩ·cm²; 28 tests pass |
-| 3b Fixes after the Codex review | In progress: fix 1 (HFR crossing) done |
+| 3b Fixes after the Codex review | In progress: fix 1 (HFR crossing) and fix 2 (available_at, no-peeking test) done |
 | 3 Split the voltage | Done: 2,397 of 2,402 curves split (1,561 before 13,600 h). Loop 1: 1.9194 = 1.18 + 0.3607 + 0.3609 + 0.0178 V, Tafel 49.2 mV/dec. Loop 260: 2.0002 = 1.18 + 0.3912 + 0.4138 + 0.0152 V, Tafel 59.4 mV/dec. 39 tests pass |
 | 4 to 15 | Not started |
 

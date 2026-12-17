@@ -25,6 +25,7 @@ def curve(a=0.30, b=0.05, hfr=None, rest=0.020, noise=None, drop_steps=(), tech=
         "tech": tech, "loop": loop, "cyc": cyc, "step": np.arange(0, 60, 2), "i_set": I_SET,
         "t": 100.0 + np.arange(30) / 60, "i": I_SET, "V": V, "T": 80.0, "HFR": hfr,
     })
+    df["available_at"] = df["t"] + 2 / 60  # each EIS ends about 2 min after its voltage reading
     return df[~df["step"].isin(drop_steps)]
 
 
@@ -41,6 +42,7 @@ def test_exact_line_gives_exact_parts():
     assert r["r2"] == pytest.approx(1.0)
     assert r["n_low"] == 10
     assert r["T"] == 80.0
+    assert r["available_at"] == pytest.approx(100.0 + 29 / 60 + 2 / 60)  # the curve's last reading
 
 
 def test_fit_matches_numpy_polyfit():

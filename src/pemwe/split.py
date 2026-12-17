@@ -12,6 +12,8 @@ Method, one row per check-up curve (tech, loop, cyc); each split uses only the r
 - catalyst part = the line at log10(i) of the 3 A/cm² step.
 - resistance part = i x HFR at the 3 A/cm² step.
 - rest (bubbles and rest) = V - fixed - resistance - catalyst.
+- available_at = the latest available_at of all readings of the curve: the split is final only from then on.
+  Every forecast cut-off is applied to available_at, never to t (t is the time of the 3 A/cm² voltage hold).
 """
 import numpy as np
 import pandas as pd
@@ -63,7 +65,7 @@ def tafel_fit(low: pd.DataFrame) -> pd.DataFrame:
 
 def split_curves(readings: pd.DataFrame) -> pd.DataFrame:
     """One row per curve: the 3 A/cm² reading, its four voltage parts, the Tafel fit, and why a curve has no split."""
-    curves = readings.groupby(CURVE).size().rename("n_readings").to_frame()
+    curves = readings.groupby(CURVE).agg(n_readings=("step", "size"), available_at=("available_at", "max"))
     top = readings[readings["i_set"] == SPLIT_I_SET].set_index(CURVE)[["t", "T", "i", "V", "HFR"]]
     low = fill_low_hfr(readings[readings["i_set"] <= config.TAFEL_I_SET_MAX + 1e-9])
     fit = tafel_fit(low)
