@@ -8,13 +8,16 @@ Rules:
 - EIS (odd steps, f > 0): HFR = first point where -Im(Z) crosses zero from below to zero or above, going from
   high to low frequency, linearly interpolated, x 4 cm². A positive first point (an artefact at 10 kHz) is skipped
   and flagged. The EIS at step s belongs to the hold at step s - 1.
-- If one label (tech, loop, cyc, step) holds more than one run (restarts, relabelled runs), the longest piece is
-  used. The other pieces are kept out of the reading but counted in the flag columns. A piece or sweep never
-  spans two physical runs (step 5b), and an HFR crossing is only read between two points of the same run.
 - A physical run is a stretch of rows in file order with the same (tech, loop, cyc) and rising step numbers.
-  An EIS from another run than its hold is not used (eis_other_run); this happens where labels repeat (loop 264).
-- available_at = the time of the last raw row under the hold's label or its EIS's label (all pieces and sweeps):
-  only from then on is the reading final. Every forecast cut-off is applied to available_at, never to t.
+- First run wins (step 5b): each label (tech, loop, cyc, step) is read from the first physical run that holds it.
+  A later run with the same label (restarts, relabelled runs) never changes the reading; main() counts them.
+  Within that run, a label with several pieces (hold) or sweeps (EIS) uses the longest one; the others are kept
+  out of the reading but counted in the flag columns. A piece or sweep never spans two runs, and an HFR crossing
+  is only read between two points of the same run.
+- An EIS from another run than its hold is not used (eis_other_run); this happens where labels repeat (loop 264).
+- available_at (step 5b) = the time of the first raw row, of any technique, after the hold and its EIS in the
+  hold's run: only then is it seen that both have ended. A reading with no such row yet is not final and is
+  left out. Every forecast cut-off is applied to available_at, never to t.
 - wait_s (step 4d) = the wait before the EIS, in s: from the last row of the hold piece used to the first point of
   the sweep used. During it the cell stays at the hold's current. Empty if there is no EIS or it comes from
   another run.
@@ -42,6 +45,22 @@ def physical_runs(df: pd.DataFrame) -> pd.Series:
     return (label_change | step_down).cumsum()
 
 
+def first_run_only(df: pd.DataFrame) -> pd.DataFrame:
+    """Keep, for each label, only its rows in the first physical run that holds it (needs the column run)."""
+    return df[df["run"] == df.groupby(KEYS)["run"].transform("min")]
+
+
+def reading_ends(df: pd.DataFrame, holds: pd.DataFrame, raw_t=None) -> np.ndarray:
+    """available_at of each hold in `holds`: the time of the first raw row after the hold and its EIS in the hold's
+    run. raw_t: the times of all raw rows, any technique (default: the rows of df). NaN while there is no such row."""
+    pair = df.assign(step=df["step"] - df["step"] % 2)  # the hold's step number, for the hold and its EIS rows
+    last = pair.groupby(KEYS + ["run"])["t"].max()
+    last_t = last.reindex(pd.MultiIndex.from_frame(holds[KEYS + ["run"]])).to_numpy(dtype=float)
+    times = np.sort(np.asarray(df["t"] if raw_t is None else raw_t, dtype=float))
+    k = np.searchsorted(times, last_t, side="right")
+    return np.where(k < len(times), times[np.minimum(k, len(times) - 1)], np.nan)
+
+
 def pick_longest(df: pd.DataFrame, part: str, size_name: str) -> pd.DataFrame:
     """Keep only the longest piece of each label (the later one on a tie); add its row count as size_name."""
     sizes = df.groupby(KEYS + [part]).size().rename(size_name).reset_index()
@@ -49,10 +68,13 @@ def pick_longest(df: pd.DataFrame, part: str, size_name: str) -> pd.DataFrame:
     return df.merge(best, on=KEYS + [part]).sort_values(KEYS + ["t"])
 
 
-def hold_readings(df: pd.DataFrame) -> pd.DataFrame:
-    """One row per hold: means of the last 10 rows of its longest piece, plus flag columns."""
+def hold_readings(df: pd.DataFrame, raw_t=None) -> pd.DataFrame:
+    """One row per hold: means of the last 10 rows of its longest piece (first run), flag columns, available_at.
+
+    raw_t: the times of all raw rows, any technique, for available_at (default: the rows of df).
+    """
     df = df.assign(run=physical_runs(df).to_numpy())  # needs all check-up rows, in file order
-    hold = df[df["step"] % 2 == 0].copy()
+    hold = first_run_only(df[df["step"] % 2 == 0]).copy()
     new_run = hold.groupby(KEYS)["run"].diff().fillna(0) != 0
     hold["new_piece"] = (hold.groupby(KEYS)["t"].diff() * 3600 > PIECE_GAP_S) | new_run
     hold["piece"] = hold.groupby(KEYS)["new_piece"].cumsum()
@@ -69,21 +91,21 @@ def hold_readings(df: pd.DataFrame) -> pd.DataFrame:
         t_last=("t", "max"),
     )
     out["tail_s"] = (out["t_last"] - out["t_first"]) * 3600
-    counts = hold.groupby(KEYS).agg(
-        n_hold_rows=("t", "size"), n_hold_pieces=("piece", "nunique"), hold_end=("t", "max")
-    )
+    counts = hold.groupby(KEYS).agg(n_hold_rows=("t", "size"), n_hold_pieces=("piece", "nunique"))
     out = out.join(counts).drop(columns=["t_first"]).rename(columns={"t_last": "hold_last"}).reset_index()
     out["odd_hold"] = out["n_hold_rows"] != config.HOLD_ROWS
+    out["available_at"] = reading_ends(df, out, raw_t)
     return out
 
 
 def hfr_readings(df: pd.DataFrame) -> pd.DataFrame:
-    """One row per EIS: HFR in mOhm·cm² at the first negative-to-positive -Im(Z) crossing of its longest sweep.
+    """One row per EIS: HFR in mOhm·cm² at the first negative-to-positive -Im(Z) crossing of its longest sweep
+    (of its first run).
 
     The step number is moved back by one, so each EIS lines up with the hold it follows.
     """
     df = df.assign(run=physical_runs(df).to_numpy())  # needs all check-up rows, in file order
-    eis = df[(df["step"] % 2 == 1) & (df["f"] > 0)].copy()
+    eis = first_run_only(df[(df["step"] % 2 == 1) & (df["f"] > 0)]).copy()
     new_run = eis.groupby(KEYS)["run"].diff().fillna(0) != 0
     eis["new_sweep"] = (eis.groupby(KEYS)["f"].diff() > 0) | new_run
     eis["sweep"] = eis.groupby(KEYS)["new_sweep"].cumsum()
@@ -99,7 +121,6 @@ def hfr_readings(df: pd.DataFrame) -> pd.DataFrame:
     out["n_eis_sweeps"] = eis.groupby(KEYS)["sweep"].nunique()
     out["first_point_positive"] = g["neg_ImZ"].first() >= 0
     out["run_eis"] = g["run"].first()
-    out["eis_end"] = df[df["step"] % 2 == 1].groupby(KEYS)["t"].max()  # last row of the label, f = 0 rows included
     out["sweep_start"] = g["t"].first()  # first point (f > 0) of the sweep used
     out["HFR"] = hfr_ohm * config.CELL_AREA_CM2 * 1000
     out["f_cross"] = first["prev_f"] + w * (first["f"] - first["prev_f"])
@@ -109,20 +130,24 @@ def hfr_readings(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def join_readings(holds: pd.DataFrame, hfr: pd.DataFrame) -> pd.DataFrame:
-    """Put each hold and its EIS on one row; add the set current density i_set (A/cm²) and available_at (h)."""
-    out = holds.merge(hfr, on=KEYS, how="left")
+    """Put each hold and its EIS on one row; add the set current density i_set (A/cm²).
+
+    Readings with no observed end (available_at empty) are left out: they are not final yet.
+    """
+    out = holds[holds["available_at"].notna()].merge(hfr, on=KEYS, how="left")
     out.insert(4, "i_set", np.asarray(config.I_SET)[out["step"] // 2])
-    out.insert(out.columns.get_loc("t") + 1, "available_at", out[["hold_end", "eis_end"]].max(axis=1))
+    out.insert(out.columns.get_loc("t") + 1, "available_at", out.pop("available_at"))
     out["eis_other_run"] = out["run_eis"].notna() & (out["run_eis"] != out["run"])
     out.loc[out["eis_other_run"], ["HFR", "f_cross"]] = np.nan  # an EIS from another run is not this hold's
     out["wait_s"] = ((out["sweep_start"] - out["hold_last"]) * 3600).where(~out["eis_other_run"])
-    return out.drop(columns=["hold_end", "eis_end", "hold_last", "sweep_start"]).reset_index(drop=True)
+    return out.drop(columns=["hold_last", "sweep_start"]).reset_index(drop=True)
 
 
 def main() -> None:
     print(f"Reading {config.EC_PARQUET.name} ...")
     df = load_checkups()
-    holds, hfr = hold_readings(df), hfr_readings(df)
+    raw_t = pd.read_parquet(config.EC_PARQUET, columns=["t"])["t"]  # all techniques: the row after a reading
+    holds, hfr = hold_readings(df, raw_t), hfr_readings(df)
     out = join_readings(holds, hfr)
     out.to_parquet(config.CHECKUP_PARQUET, index=False)
 
@@ -131,6 +156,11 @@ def main() -> None:
     clean = out["t"] < config.T_CLEAN_MAX_H  # by t: historical counts only (cut-offs use available_at)
     print(f"Readings: {len(out):,} from {out.groupby(['tech', 'loop', 'cyc']).ngroups:,} curves")
     print(f"Odd-length holds: {int(out['odd_hold'].sum())}")
+    runs = df.assign(run=physical_runs(df).to_numpy()).groupby(KEYS)["run"].nunique()
+    repeated = runs[runs > 1].reset_index()
+    print(f"Labels repeated in a later run (first run used, later runs ignored): {len(repeated)} in "
+          f"{len(repeated[['tech', 'loop', 'cyc']].drop_duplicates())} curves")
+    print(f"Holds with no observed end (not final, left out): {int(holds['available_at'].isna().sum())}")
     print(
         f"Readings without HFR: {int(no_hfr.sum())} "
         f"({int((no_hfr & clean).sum())} with t before {config.T_CLEAN_MAX_H:,} h, "

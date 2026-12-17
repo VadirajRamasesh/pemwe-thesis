@@ -219,12 +219,13 @@ def test_full_parts_add_up(full):
 def test_full_counts(full):
     """Locks in the counts found in the first full run, so a later change can't alter them unnoticed."""
     assert len(full) == 2402
-    assert int((full["reason"] == "ok").sum()) == 2396
+    assert int((full["reason"] == "ok").sum()) == 2397
     assert full.loc[full["reason"] != "ok", "reason"].value_counts().to_dict() == {
-        "missing 3 A/cm2 hold": 4, "missing low-step hold": 1, "mixed runs": 1,
+        "missing 3 A/cm2 hold": 4, "missing low-step hold": 1,
     }
-    # 2 curves mix runs (technique 5, loop 264, cycles 0 and 1); cycle 1 also misses its 3 A/cm² hold.
-    assert int((full["n_runs"] > 1).sum()) == 2
+    # Before step 5b, 2 curves mixed runs (technique 5, loop 264, cycles 0 and 1, after 13,600 h). With the first
+    # run of each label, cycle 0 is whole and split (2,396 -> 2,397); cycle 1 still misses its 3 A/cm² hold.
+    assert int((full["n_runs"] > 1).sum()) == 0
 
 
 @needs_full

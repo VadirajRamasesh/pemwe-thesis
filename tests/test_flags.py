@@ -79,7 +79,8 @@ def full():
 def test_full_window_counts(full):
     table = flags.window_counts(full["raw_t"], full["readings"], full["curves"])
     # Totals must equal the sizes found in steps 1 to 3; the clean-window counts are locked in from the first run.
-    assert table.loc["total"].tolist() == [10_152_317, 71_959, 2_402, 2_396]
+    # Step 5b (first run wins): technique 5, loop 264, cycle 0 (after 13,600 h) no longer mixes runs: 2,396 -> 2,397.
+    assert table.loc["total"].tolist() == [10_152_317, 71_959, 2_402, 2_397]
     assert table.loc["clean"].tolist() == [6_584_038, 46_840, 1_563, 1_561]
 
 

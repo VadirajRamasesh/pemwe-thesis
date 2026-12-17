@@ -91,7 +91,7 @@ Read this file and DECISIONS.md at the start of every session.
 
 - No neural networks.
 - No fit may use data after its cut-off. A test must prove it.
-- Every cut-off is applied to `available_at` (the time a reading or split is final: the last raw row of its hold and EIS labels, all pieces and sweeps), never to `t` (the time of the voltage hold, minutes earlier). `tests/test_no_peeking.py` proves it for steps 2 to 5.
+- Every cut-off is applied to `available_at` (the time a reading or split is final: the first raw row, of any technique, after its hold and EIS in the run they come from; each label is read from its first physical run, so a later repeat never changes it), never to `t` (the time of the voltage hold, minutes earlier). `tests/test_no_peeking.py` proves it for steps 2 to 5.
 - A forecast at a cut-off uses only the rows of `forecast_input.parquet` for that cut-off (step 5: the `curves_80.parquet` parts, with temperature slopes from data before the cut-off only, on the recovered level, with R̂ from pairs before the cut-off only).
 - Chemistry data: cross-check only.
 - Never mix datasets.

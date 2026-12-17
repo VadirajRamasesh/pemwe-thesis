@@ -25,8 +25,8 @@ CUTS = [76.25, 1000, 2000, INSIDE_CHECKUP_H, 5000, config.T_CLEAN_MAX_H]
 needs_full = pytest.mark.skipif(not config.EC_PARQUET.exists(), reason="run `python -m pemwe.load` first")
 
 
-def steps_2_and_3(raw):
-    readings = checkup.join_readings(checkup.hold_readings(raw), checkup.hfr_readings(raw))
+def steps_2_and_3(raw, raw_t):
+    readings = checkup.join_readings(checkup.hold_readings(raw, raw_t), checkup.hfr_readings(raw))
     splits = split.split_curves(readings)
     return readings, splits, split.three_cycle_split(readings, splits)
 
@@ -37,14 +37,14 @@ def raw():
 
 
 @pytest.fixture(scope="module")
-def full(raw):
-    return steps_2_and_3(raw)
+def full(raw, raw_t):
+    return steps_2_and_3(raw, raw_t)
 
 
 @needs_full
 @pytest.mark.parametrize("cut", CUTS)
-def test_no_peeking(raw, full, cut):
-    cut_readings, cut_splits, cut_3c = steps_2_and_3(raw[raw["t"] < cut])
+def test_no_peeking(raw, raw_t, full, cut):
+    cut_readings, cut_splits, cut_3c = steps_2_and_3(raw[raw["t"] < cut], raw_t[raw_t < cut])
     for full_table, cut_table, keys in [(full[0], cut_readings, checkup.KEYS), (full[1], cut_splits, split.CURVE),
                                         (full[2], cut_3c, split.CURVE)]:
         expected = full_table[full_table["available_at"] < cut].set_index(keys).sort_index()
@@ -73,7 +73,7 @@ def full_4c(raw, raw_t, full):
 @pytest.mark.parametrize("cut", config.CUTOFFS_H + [config.T_CLEAN_MAX_H])
 def test_no_peeking_temperature_and_recovery(raw, raw_t, full_4c, cut):
     cut_raw = raw[raw["t"] < cut]
-    compare_4_to_5(steps_4_to_5(cut_raw, raw_t[raw_t < cut], *steps_2_and_3(cut_raw)), full_4c, cut)
+    compare_4_to_5(steps_4_to_5(cut_raw, raw_t[raw_t < cut], *steps_2_and_3(cut_raw, raw_t[raw_t < cut])), full_4c, cut)
 
 
 def compare_4_to_5(got_tables, full_tables, cut):
@@ -105,7 +105,7 @@ def test_no_peeking_inside_a_check_up(raw, raw_t, full, monkeypatch):
     monkeypatch.setattr(config, "CUTOFFS_H", [cut])  # steps 4c and 5 then run at this cut-off (and 13,600 h)
     full_tables = steps_4_to_5(raw, raw_t, *full)
     cut_raw = raw[raw["t"] < cut]
-    compare_4_to_5(steps_4_to_5(cut_raw, raw_t[raw_t < cut], *steps_2_and_3(cut_raw)), full_tables, cut)
+    compare_4_to_5(steps_4_to_5(cut_raw, raw_t[raw_t < cut], *steps_2_and_3(cut_raw, raw_t[raw_t < cut])), full_tables, cut)
     # and the rule is exercised: cycles 0 and 1 are in the forecast input, without three-cycle values
     fin = full_tables[4]
     f = fin[(fin["cutoff_h"] == cut) & (fin["tech"] == 5) & (fin["loop"] == 57)]

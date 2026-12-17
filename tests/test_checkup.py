@@ -111,9 +111,8 @@ def test_hfr_longest_sweep():
 
 
 def test_join():
-    holds = checkup.hold_readings(hold(1.0, 30))
-    hfr = checkup.hfr_readings(sweep(1.01, F, RE, IM))
-    out = checkup.join_readings(holds, hfr)
+    df = pd.concat([hold(1.0, 30), sweep(1.01, F, RE, IM)])
+    out = checkup.join_readings(checkup.hold_readings(df, raw_t=np.r_[df["t"], 2.0]), checkup.hfr_readings(df))
     assert len(out) == 1
     assert out.loc[0, "i_set"] == 3.0
     assert out.loc[0, "HFR"] == pytest.approx(126.0)
@@ -133,19 +132,38 @@ def test_eis_from_another_run_is_not_used():
 
 
 def test_available_at():
-    t_end_eis = 1.01 + 5 * 6 * SECOND  # sweep(): 4 points and 2 f = 0 rows, 6 s apart; the last row counts
+    """Step 5b: a reading is final at the first raw row (any technique) after its hold and EIS; until then it is
+    left out, because nothing yet shows that the sweep or hold has ended."""
     with_eis = pd.concat([hold(1.0, 30), sweep(1.01, F, RE, IM)])
     no_eis = hold(2.0, 30, loop=1)
     df = pd.concat([with_eis, no_eis])
-    out = checkup.join_readings(checkup.hold_readings(df), checkup.hfr_readings(df)).set_index("loop")
-    assert out.loc[0, "available_at"] == pytest.approx(t_end_eis)
+    stress_row = 2.0 + 40 * SECOND  # a raw row of another technique, after loop 1's hold
+    out = checkup.join_readings(checkup.hold_readings(df, raw_t=np.r_[df["t"], stress_row]), checkup.hfr_readings(df))
+    out = out.set_index("loop")
+    assert out.loc[0, "available_at"] == pytest.approx(2.0)  # the first row after the sweep: loop 1's hold
     assert out.loc[0, "t"] < out.loc[0, "available_at"]  # t is the middle of the voltage tail, earlier
-    assert out.loc[1, "available_at"] == pytest.approx(2.0 + 29 * SECOND)  # no EIS: the hold's last row
+    assert out.loc[1, "available_at"] == pytest.approx(stress_row)  # no EIS: the row after the hold
+    still_open = checkup.join_readings(checkup.hold_readings(df), checkup.hfr_readings(df))
+    assert still_open["loop"].tolist() == [0]  # without a later row, loop 1's reading is not final yet
+
+
+def test_first_run_wins():
+    """Step 5b: a later run with the same label (a restart) never changes the reading or its available_at."""
+    first = pd.concat([hold(1.0, 30), sweep(1.01, F, RE, IM)])
+    other = hold(1.5, 30, step=0, cyc=0)  # another label in between: the repeat below is a new physical run
+    repeat = pd.concat([hold(2.0, 30, V=np.full(30, 9.0)), sweep(2.01, F, [0.05] * 4, IM)])
+    df = pd.concat([first, other, repeat, hold(3.0, 1, cyc=1)])
+    out = checkup.join_readings(checkup.hold_readings(df), checkup.hfr_readings(df))
+    r = out[(out["cyc"] == 2) & (out["step"] == 58)].iloc[0]
+    assert r["V"] == pytest.approx(25.5) and r["HFR"] == pytest.approx(126.0)  # from the first run
+    assert r["available_at"] == pytest.approx(1.5)  # final when the next label starts, not after the repeat
+    assert r["n_hold_rows"] == 30 and not r["odd_hold"]
 
 
 def test_wait_s():
     df = pd.concat([hold(1.0, 30), sweep(1.01, F, RE, IM), hold(2.0, 30, loop=1)])
-    out = checkup.join_readings(checkup.hold_readings(df), checkup.hfr_readings(df)).set_index("loop")
+    out = checkup.join_readings(checkup.hold_readings(df, raw_t=np.r_[df["t"], 3.0]), checkup.hfr_readings(df))
+    out = out.set_index("loop")
     # hold's last row at 1.0 h + 29 s; first EIS point (f > 0) at 1.01 h + 6 s (0.01 h = 36 s)
     assert out.loc[0, "wait_s"] == pytest.approx(36 + 6 - 29)
     assert np.isnan(out.loc[1, "wait_s"])  # no EIS
@@ -162,17 +180,17 @@ def test_crossing_never_spans_runs():
     assert checkup.physical_runs(df).tolist() == [0, 0, 1, 2]
     r = checkup.join_readings(checkup.hold_readings(df), checkup.hfr_readings(df))
     r = r[r["tech"] == 3].iloc[0]
-    assert np.isnan(r["HFR"]) and r["n_eis_sweeps"] == 2  # one sweep per run, neither crosses zero on its own
+    assert np.isnan(r["HFR"]) and r["n_eis_sweeps"] == 1  # the first run's sweep alone: one point, no crossing
 
 
 def test_hold_piece_never_spans_runs():
-    """Two runs of one hold label less than 1.5 s apart (another label in between) are two pieces, not one."""
+    """Two runs of one hold label less than 1.5 s apart (another label in between) are never one piece."""
     df = pd.concat([rows([0, SECOND], 0, V=1.0), rows([1.5 * SECOND], 0, tech=5, V=9.0),
                     rows([2 * SECOND, 3 * SECOND], 0, V=2.0)], ignore_index=True)
     assert checkup.physical_runs(df).tolist() == [0, 0, 1, 2, 2]
     h = checkup.hold_readings(df)
     h3 = h[h["tech"] == 3].iloc[0]
-    assert h3["n_hold_pieces"] == 2 and h3["n_tail"] == 2
+    assert h3["n_hold_rows"] == 2 and h3["n_hold_pieces"] == 1 and h3["V"] == pytest.approx(1.0)  # first run only
 
 
 needs_full = pytest.mark.skipif(
@@ -214,7 +232,10 @@ def test_full_ten_rows_are_ten_seconds(full):
 
 @needs_full
 def test_full_odd_hold_count(full):
-    assert int(full["odd_hold"].sum()) == 36
+    # Step 5b (first run wins): 36 -> 4. The 32 others counted rows of a later run: the restart stubs of
+    # technique 3, loops 45 and 97, cycle 0, step 0, and 30 holds of technique 5, loop 264 (after 13,600 h).
+    # The 4 left are really short (10, 15, 7 and 9 rows), each cut off by a data gap.
+    assert int(full["odd_hold"].sum()) == 4
 
 
 @needs_full
@@ -224,7 +245,7 @@ def test_full_reading_count(full):
 
 @needs_full
 def test_full_missing_hfr_count(full):
-    # 3 holds with no EIS, 1 sweep that never reaches zero, 1 EIS from another run (loop 264).
-    # (70 before step 3b fixed the crossing rule.)
-    assert int(full["HFR"].isna().sum()) == 5
-    assert int(full["eis_other_run"].sum()) == 1
+    # 3 holds with no EIS, 1 sweep that never reaches zero. (70 before step 3b fixed the crossing rule; 5 before
+    # step 5b, when technique 5, loop 264, cycle 1, step 0 took its hold from a later run than its EIS.)
+    assert int(full["HFR"].isna().sum()) == 4
+    assert int(full["eis_other_run"].sum()) == 0
