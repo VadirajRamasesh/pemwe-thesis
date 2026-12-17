@@ -33,7 +33,7 @@ Read this file and DECISIONS.md at the start of every session.
 - The temperature column is the cell block temperature, not the exact reaction temperature (Pt100 sensor in the anode cell block; the documentation says it contains occasional errors and irregularities).
 - The temperature is a sensor error in three cold spells (`config.COLD_SPELLS_H`): 8,039.206 to 8,474.9 h (starts at the raw sensor drop, 81.6 → 66.8 °C in 6 s), 8,786.2 to 8,786.4 h and 9,548.8 to 9,761.4 h (spells 1 and 3 end where the raw temperature is back above 50 °C). Check-up readings there are about 21 to 49 °C while the voltage and HFR match the neighbouring loops. Step 4 flags these spells by time (`T_unreliable` on curves); loops 163 to 183 between them read a normal 79 to 80 °C.
 - Real temperature dips (keep T as measured): loops 141 to 142, about 7,353 to 7,408 h (about 11 K low; HFR and voltage rise as predicted), a short disturbance in technique 5, loop 98, 5,131.5 h (0.09 and 0.1 A/cm² steps), and the documented pump error (5,609.3 to 5,610.6 h, down to 31 °C, during stress; it is that event's interval in step 4).
-- Within a curve, the low-current steps read about 6 K cooler than the 3 A/cm² step (median 5.8 K; the cell heats itself at high current).
+- Within a curve, the low-current steps read about 6 K cooler than the 3 A/cm² step (median 5.8 K; the cell heats itself at high current). Most of that cooling happens over the first three steps (0.01 to 0.03 A/cm²).
 - Zero means "not recorded" in many cells (for example EIS columns during constant-current holds).
 
 ### Test routine
@@ -90,7 +90,8 @@ Read this file and DECISIONS.md at the start of every session.
 
 - No neural networks.
 - No fit may use data after its cut-off. A test must prove it.
-- Every cut-off is applied to `available_at` (the time a reading or split is final: the last raw row of its hold and EIS labels, all pieces and sweeps), never to `t` (the time of the voltage hold, minutes earlier). `tests/test_no_peeking.py` proves it for steps 2 and 3.
+- Every cut-off is applied to `available_at` (the time a reading or split is final: the last raw row of its hold and EIS labels, all pieces and sweeps), never to `t` (the time of the voltage hold, minutes earlier). `tests/test_no_peeking.py` proves it for steps 2 to 4c.
+- A forecast at a cut-off uses only the rows of `curves_80.parquet` for that cut-off (temperature slopes from data before the cut-off only).
 - Chemistry data: cross-check only.
 - Never mix datasets.
 - Scoring only up to 13,600 h.
@@ -111,4 +112,5 @@ Read this file and DECISIONS.md at the start of every session.
 - Step 2, one reading per check-up step: `python -m pemwe.checkup` (a few seconds; writes `data/processed/checkup.parquet`)
 - Step 3, the voltage split: `python -m pemwe.split` (under 1 s; writes `data/processed/split.parquet`)
 - Step 4a and 4b, clean window, event and temperature flags: `python -m pemwe.flags` (about 1 s; writes `data/processed/curves.parquet` and `events.parquet`)
+- Step 4c, the temperature effect: `python -m pemwe.temperature` (under 1 s; writes `data/processed/curves_t.parquet`, `t_slopes.parquet` and `curves_80.parquet`)
 - Run the tests: `python -m pytest` (each full-data test is skipped until the step it checks has been run)

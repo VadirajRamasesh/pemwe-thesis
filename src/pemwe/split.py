@@ -44,15 +44,16 @@ def fill_low_hfr(low: pd.DataFrame) -> pd.DataFrame:
     return low.drop(columns=["known_step"])
 
 
-def tafel_fit(low: pd.DataFrame) -> pd.DataFrame:
+def tafel_fit(low: pd.DataFrame, e_rev: str | None = None) -> pd.DataFrame:
     """Straight-line least-squares fit of catalyst voltage (V) against log10(i), per curve.
 
     Expects only usable low steps (finite V, i > 0, finite HFR_used). Returns a (intercept, V at 1 A/cm²),
     b (slope, V per decade), r2 and n_low (the number of points fitted).
+    e_rev: name of a column with E_rev per reading (step 4c); without it, the constant config.E_REV_V.
     """
     d = pd.DataFrame({
         "x": np.log10(low["i"]),
-        "y": low["V"] - low["i"] * low["HFR_used"] / 1000 - config.E_REV_V,
+        "y": low["V"] - low["i"] * low["HFR_used"] / 1000 - (low[e_rev] if e_rev else config.E_REV_V),
     })
     g = d.groupby([low[c] for c in CURVE])
     dx = d["x"] - g["x"].transform("mean")
@@ -65,10 +66,14 @@ def tafel_fit(low: pd.DataFrame) -> pd.DataFrame:
     return fit
 
 
-def split_curves(readings: pd.DataFrame) -> pd.DataFrame:
-    """One row per curve: the 3 A/cm² reading, its four voltage parts, the Tafel fit, and why a curve has no split."""
+def split_curves(readings: pd.DataFrame, e_rev: str | None = None) -> pd.DataFrame:
+    """One row per curve: the 3 A/cm² reading, its four voltage parts, the Tafel fit, and why a curve has no split.
+
+    e_rev: name of a column with E_rev per reading (step 4c): the fit uses each low step's own value and the fixed
+    part is the value at the 3 A/cm² step. Without it, the constant config.E_REV_V (step 3).
+    """
     curves = readings.groupby(CURVE).agg(n_readings=("step", "size"), available_at=("available_at", "max"))
-    top = readings[readings["i_set"] == SPLIT_I_SET].set_index(CURVE)[["t", "T", "i", "V", "HFR"]]
+    top = readings[readings["i_set"] == SPLIT_I_SET].set_index(CURVE)[["t", "T", "i", "V", "HFR"] + ([e_rev] if e_rev else [])]
     low = fill_low_hfr(readings[readings["i_set"] <= config.TAFEL_I_SET_MAX + 1e-9])
     low["has_V"] = np.isfinite(low["V"])
     low["pos_i"] = np.isfinite(low["i"]) & (low["i"] > 0)
@@ -76,7 +81,7 @@ def split_curves(readings: pd.DataFrame) -> pd.DataFrame:
     usable = low["has_V"] & low["pos_i"] & low["has_hfr"]
     checks = low.groupby(CURVE)[["has_V", "pos_i", "has_hfr", "hfr_filled"]].sum()
     checks.columns = ["n_low_V", "n_low_pos_i", "n_low_hfr", "n_hfr_filled"]
-    fit = tafel_fit(low[usable])
+    fit = tafel_fit(low[usable], e_rev)
     inputs = readings[(readings["i_set"] <= config.TAFEL_I_SET_MAX + 1e-9) | (readings["i_set"] == SPLIT_I_SET)]
     n_runs = inputs.groupby(CURVE)["run"].nunique().rename("n_runs")
     out = curves.join(top).join(checks).join(fit).join(n_runs)
@@ -97,7 +102,7 @@ def split_curves(readings: pd.DataFrame) -> pd.DataFrame:
     for reason, bad in reversed(failed):
         out.loc[bad, "reason"] = reason
 
-    out["fixed"] = config.E_REV_V
+    out["fixed"] = out.pop(e_rev) if e_rev else config.E_REV_V
     out["resistance"] = out["i"] * out["HFR"] / 1000
     out["catalyst"] = out["a"] + out["b"] * np.log10(out["i"].where(top_i_ok))
     out["rest"] = out["V"] - out["fixed"] - out["resistance"] - out["catalyst"]

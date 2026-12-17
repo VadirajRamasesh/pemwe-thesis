@@ -112,19 +112,27 @@ def window_counts(raw_t: pd.Series, readings: pd.DataFrame, curves: pd.DataFrame
     return table
 
 
-def main() -> None:
-    print("Reading the outputs of steps 1 to 3 ...")
-    raw_t = pd.read_parquet(config.EC_PARQUET, columns=["t"])["t"]
-    readings = pd.read_parquet(config.CHECKUP_PARQUET)
-    splits = pd.read_parquet(config.SPLIT_PARQUET)
-    t_start = checkup.load_checkups().groupby(CURVE)["t"].min().rename("t_start")
+def build_curves(raw_t, checkup_raw: pd.DataFrame, readings: pd.DataFrame, splits: pd.DataFrame):
+    """The curve table (splits plus t_start, clean and all flags) and the event table.
 
+    raw_t: time of every raw row (for the data gaps); checkup_raw: the raw check-up rows (for t_start).
+    """
+    t_start = checkup_raw.groupby(CURVE)["t"].min().rename("t_start")
     events = match_events(config.EVENTS, data_gaps(raw_t), config.EVENT_RAW_INTERVALS_H)
     curves = splits.join(t_start, on=CURVE)
     curves.insert(curves.columns.get_loc("cyc") + 1, "t_start", curves.pop("t_start"))
     curves.insert(curves.columns.get_loc("available_at") + 1, "clean", curves["available_at"] < config.T_CLEAN_MAX_H)
     curves = flag_curves(curves, events)
     curves = flag_temperature(curves, readings)
+    return curves, events
+
+
+def main() -> None:
+    print("Reading the outputs of steps 1 to 3 ...")
+    raw_t = pd.read_parquet(config.EC_PARQUET, columns=["t"])["t"]
+    readings = pd.read_parquet(config.CHECKUP_PARQUET)
+    splits = pd.read_parquet(config.SPLIT_PARQUET)
+    curves, events = build_curves(raw_t, checkup.load_checkups(), readings, splits)
     curves.to_parquet(config.CURVES_PARQUET, index=False)
     events.to_parquet(config.EVENTS_PARQUET, index=False)
 

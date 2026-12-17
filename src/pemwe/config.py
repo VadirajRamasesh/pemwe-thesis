@@ -79,3 +79,20 @@ EVENT_RAW_INTERVALS_H = {5_609: (5_609.3, 5_610.6)}
 # Output of step 4: one row per check-up curve (the split plus flags), and the event table.
 CURVES_PARQUET = PROCESSED_DIR / "curves.parquet"
 EVENTS_PARQUET = PROCESSED_DIR / "events.parquet"
+
+# Forecast cut-offs (h). Anything a forecast uses must have available_at before its cut-off.
+CUTOFFS_H = [1_000, 2_000, 5_000]
+
+# Step 4c: E_rev(T) = E_REV_V + E_REV_DVDT_V_PER_K x (T - E_REV_T_REF_C), with T in °C (about -0.85 mV/K for
+# liquid water near 80 °C); exactly 1.18 V at 80 °C. Parts are corrected to this reference temperature.
+E_REV_T_REF_C = 80.0
+E_REV_DVDT_V_PER_K = -0.00085
+# Step 4c: inside a cold spell a reading's temperature is replaced by the median of the same check-up step in the
+# last T_SUB_LOOPS reliable loops before the spell started (earlier data only).
+T_SUB_LOOPS = 5
+
+# Output of step 4c: the curves with the E_rev(T) split, the temperature slopes per cut-off, and the parts
+# corrected to 80 °C per cut-off.
+CURVES_T_PARQUET = PROCESSED_DIR / "curves_t.parquet"
+SLOPES_PARQUET = PROCESSED_DIR / "t_slopes.parquet"
+CURVES_80_PARQUET = PROCESSED_DIR / "curves_80.parquet"
