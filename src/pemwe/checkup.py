@@ -5,8 +5,9 @@ It reads data/processed/ec.parquet (step 1), writes data/processed/checkup.parqu
 
 Rules:
 - Holds (even steps, f == 0): time, current and voltage = mean of the last 10 rows (10 s); temperature = median.
-- EIS (odd steps, f > 0): HFR = first point where -Im(Z) crosses zero going from high to low frequency,
-  linearly interpolated, x 4 cm². The EIS at step s belongs to the hold at step s - 1.
+- EIS (odd steps, f > 0): HFR = first point where -Im(Z) crosses zero from below to zero or above, going from
+  high to low frequency, linearly interpolated, x 4 cm². A positive first point (an artefact at 10 kHz) is skipped
+  and flagged. The EIS at step s belongs to the hold at step s - 1.
 - If one label (tech, loop, cyc, step) holds more than one run (restarts, relabelled runs), the longest piece is
   used. The other pieces are kept out of the reading but counted in the flag columns.
 """
@@ -57,7 +58,7 @@ def hold_readings(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def hfr_readings(df: pd.DataFrame) -> pd.DataFrame:
-    """One row per EIS: HFR in mOhm·cm² at the first -Im(Z) zero crossing of its longest sweep.
+    """One row per EIS: HFR in mOhm·cm² at the first negative-to-positive -Im(Z) crossing of its longest sweep.
 
     The step number is moved back by one, so each EIS lines up with the hold it follows.
     """
@@ -66,14 +67,14 @@ def hfr_readings(df: pd.DataFrame) -> pd.DataFrame:
     eis["sweep"] = eis.groupby(KEYS)["new_sweep"].cumsum()
     sw = pick_longest(eis, "sweep", "n_eis_points")
     g = sw.groupby(KEYS)
-    sw["pos"] = g.cumcount()
     sw["prev_f"], sw["prev_re"], sw["prev_im"] = g["f"].shift(), g["ReZ"].shift(), g["neg_ImZ"].shift()
-    first = sw[sw["neg_ImZ"] >= 0].groupby(KEYS).head(1).set_index(KEYS)
-    first = first[first["pos"] > 0]
+    crosses = (sw["prev_im"] < 0) & (sw["neg_ImZ"] >= 0)  # below zero before, zero or above now
+    first = sw[crosses].groupby(KEYS).head(1).set_index(KEYS)
     w = -first["prev_im"] / (first["neg_ImZ"] - first["prev_im"])
     hfr_ohm = first["prev_re"] + w * (first["ReZ"] - first["prev_re"])
     out = sw.groupby(KEYS).agg(n_eis_points=("n_eis_points", "first"))
     out["n_eis_sweeps"] = eis.groupby(KEYS)["sweep"].nunique()
+    out["first_point_positive"] = g["neg_ImZ"].first() >= 0
     out["HFR"] = hfr_ohm * config.CELL_AREA_CM2 * 1000
     out["f_cross"] = first["prev_f"] + w * (first["f"] - first["prev_f"])
     out = out.reset_index()
@@ -106,6 +107,7 @@ def main() -> None:
         f"{int((no_hfr & (out['i_set'] == 0.01)).sum())} at 0.01 A/cm2, "
         f"{int((no_hfr & clean & (out['i_set'] == 3.0)).sum())} at 3 A/cm2 before {config.T_CLEAN_MAX_H:,} h)"
     )
+    print(f"Sweeps with a positive first point (skipped): {int(out['first_point_positive'].sum())}")
     print(f"EIS without a hold: {len(no_hold)}")
     if len(no_hold):
         print(no_hold[KEYS].to_string(index=False))

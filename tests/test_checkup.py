@@ -87,11 +87,19 @@ def test_hfr_first_crossing_only():
 
 
 def test_hfr_no_crossing():
-    starts_positive = sweep(1.0, F, RE, [0.001, 0.002, 0.003, 0.004], loop=0)
+    never_negative = sweep(1.0, F, RE, [0.001, 0.002, 0.003, 0.004], loop=0)
     never_positive = sweep(2.0, F, RE, [-0.004, -0.003, -0.002, -0.001], loop=1)
-    out = checkup.hfr_readings(pd.concat([starts_positive, never_positive]))
+    out = checkup.hfr_readings(pd.concat([never_negative, never_positive]))
     assert len(out) == 2
     assert np.isnan(out["HFR"]).all()
+
+
+def test_hfr_positive_first_point_is_skipped():
+    # As in 66 real sweeps: one positive point at 10 kHz, then negative, then a crossing at 750 Hz.
+    r = checkup.hfr_readings(sweep(1.0, [10_001] + F, [0.030] + RE, [0.002] + IM)).iloc[0]
+    assert r["HFR"] == pytest.approx(126.0)
+    assert r["f_cross"] == pytest.approx(750.0)
+    assert r["first_point_positive"]
 
 
 def test_hfr_longest_sweep():
@@ -163,4 +171,5 @@ def test_full_reading_count(full):
 
 @needs_full
 def test_full_missing_hfr_count(full):
-    assert int(full["HFR"].isna().sum()) == 70
+    # 3 holds with no EIS and 1 sweep that never reaches zero (70 before step 3b fixed the crossing rule)
+    assert int(full["HFR"].isna().sum()) == 4
