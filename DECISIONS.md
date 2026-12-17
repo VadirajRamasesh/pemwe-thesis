@@ -58,6 +58,7 @@ Code that splits the cell voltage into resistance and catalyst parts, removes th
 ## Proposals for step 6 (test rules)
 
 - Vadi, after step 4d: forecast catalyst + rest as one part, next to resistance (it is stable: 1.1 to 1.4 mV loop to loop in every period). Report the catalyst part on its own from a Tafel line fitted on the mean of the three cycles of each check-up, with a warning about its noise (still 6.8 to 9.6 mV loop to loop after 5,000 h, against 1.4 to 2.2 mV before).
+- Vadi, after the Codex review of steps 3b to 5 (17 Dec): (a) the cold-spell flags are retrospective cleaning, so the alarm in steps 9–11 needs a sensor-failure rule that works in real time; (b) the temperature and three-cycle choices were made after seeing later data, so we describe this dataset as development evidence and use the second dataset (step 15) as the untouched confirmatory test.
 
 ## Status
 
@@ -75,7 +76,7 @@ Code that splits the cell voltage into resistance and catalyst parts, removes th
 | 4d part 2: catalyst-part noise | Findings done (Data notes, step 4d); split method unchanged until Vadi decides. The waits do not explain the noise; the Tafel fit on the mean of the three cycles lowers it by 25 to 45 %; catalyst + rest is stable (1.1 to 1.4 mV) |
 | Three-cycle catalyst part | Done: split_3c.parquet, 2,391 curves in 797 check-ups; loop-to-loop noise of the catalyst part after 5,000 h 12.3 / 12.7 / 11.7 → 9.5 / 8.1 / 6.8 mV (clean window, no event flags). 89 tests pass |
 | 5 Recovery after start-stop | Done: reproduces the 15 Dec check (772 pairs in 258 loops, median −2.83 mV, lower in 247 of 258 loops, resistance −0.78 mV, temperature −0.03 K). R̂ of V at 13,600 h −3.15 / −2.81 / −2.55 mV (cycles 0, 1, 2). forecast_input.parquet: 114 / 231 / 578 / 1,561 rows at 1,000 / 2,000 / 5,000 / 13,600 h. No-peeking test extended to step 5 (fails with a planted R̂ leak), also at a cut-off inside a check-up (3,024 h). 99 tests pass |
-| 5b Fixes after the Codex review of steps 3b to 5 | In progress: 5b-1 guards done (106 tests pass); 5b-2 first run wins and the observed end done (107 tests pass); 5b-3 event flags per cut-off done (111 tests pass); 5b-4 two-way no-peeking test with the stress cut-offs done (121 tests pass); 5b-5 blocked validation done, no decision changes (122 tests pass) |
+| 5b Fixes after the Codex review of steps 3b to 5 | Done: both synthetic failures of the review fixed (no HFR from a crossing across runs; a missing E_rev gives reason "missing E_rev", also for the E_rev(T) split); first run wins and available_at = the first raw row after the hold and its EIS; a curve is split only once its run is over; event flags as known at each cut-off (flags_at.parquet); recovery guards and a pair-level available_at_3c; no-peeking test both ways, also at 76.28, 2,345, 5,050 and 5,058 h; blocked validation of the temperature corrections, no correction decision changes. 2,397 splits; curves before 1,000 / 2,000 / 5,000 / 13,600 h unchanged (114 / 231 / 579 / 1,563); 122 tests pass |
 | 6 to 15 | Not started |
 
 ## Data notes (step 2)
@@ -130,6 +131,12 @@ Script: `analysis/step5_recovery.py` (measured values, 3 A/cm², all pairs, t < 
 - Before the cut-offs it rests on few pairs: 19 per cycle at 1,000 h (R̂ of V −4.77 / −3.78 / −2.76 mV; resistance −1.85 / −1.20 / −1.59 mV), 38 at 2,000 h, 96 at 5,000 h. The 1,000 h R̂ of V is larger than the 13,600 h one by 1.6 / 1.0 / 0.2 mV (cycles 0, 1, 2).
 - The three-cycle catalyst part is one Tafel line per check-up, so its R̂ is the same for the three cycles (−2.61 mV at 13,600 h); the cycle-to-cycle difference lands in rest_3c (+0.78 / +0.68 / +1.19 mV).
 
+## Data notes (step 5b)
+
+- Repeated labels: 63 check-up labels appear in a later physical run as well, in 4 curves: technique 3, loops 45 and 97, cycle 0 (one label each: a 3-row restart stub after the 2,344 h and 5,057 h gaps) and technique 5, loop 264, cycles 0 and 1 (59 and 2 labels, after 13,600 h). The first run is used.
+- At 1,000, 2,000, 5,000 and 13,600 h no event is pending and no data gap is open, so the event flags as known at each cut-off equal the final flags. Between the cut-offs they can differ: at 2,345 h the power-maintenance gap is still open; at 5,058 h the 5,057 h extraction is documented but pending.
+- Inside the clean window no documented event has more than one data gap within 30 h, so taking the earliest gap instead of the longest changes no match.
+
 ## Next step
 
-Codex reviews steps 3b to 5 first (Vadi, 17 Dec); wait for its findings. Then step 6 (STOP POINT): write the test rules (cut-offs, models, scoring, alarm rule), including the proposal above; Vadi approves before any forecast. Line-by-line explanation postponed (Vadi, 17 Dec): part 4 of step 2, step 3, 3b, step 4 and step 5.
+Step 6 (STOP POINT): write the test rules (cut-offs, models, scoring, alarm rule), including the proposals above; Vadi approves before any forecast. Line-by-line explanation postponed (Vadi, 17 Dec): part 4 of step 2, step 3, 3b, step 4, step 5 and step 5b.
