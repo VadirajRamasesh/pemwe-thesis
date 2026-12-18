@@ -23,6 +23,10 @@ parts (step 8a: resistance, catalyst_rest and catalyst_3c; TEST_RULES.md, R3):
   s = sqrt(sum of their squares / (n - p)), n = number of check-ups in the model's rows, p = number of fitted
   parameters (2, or 1 for the flat line), so the band is not too narrow.
 - Band (R5): forecast ± 1.645 × sqrt(se(t)² + s²), se(t) = the clustered standard error of the fitted model at t.
+- Split forecast (step 8b; R6 as changed under R13): V = 1.18 V + the later-half line of resistance + the ln(t)
+  curve of catalyst_rest, at every truth check-up; saved in forecasts.parquet as part "V", model "split". It has no
+  band (R6 scores it by MAE and end miss only), and no forecast where either of its two models has none (fewer than
+  5 loops; Vadi, step 8 Q1).
 """
 import numpy as np
 import pandas as pd
@@ -34,6 +38,7 @@ MIN_LOOPS = 5
 FLAT_WINDOW_H = 500.0
 BAND_Z = 1.645  # R5: 90 % band
 CHECKUP = ["tech", "loop"]
+SPLIT = {"resistance": "later_half", "catalyst_rest": "log"}  # R6 split forecast: part -> its model (Vadi, 18 Dec)
 FIT_FIELDS = ["a", "b", "var_a", "cov_ab", "var_b", "s", "n_rows", "n_checkups", "n_loops", "t_first", "t_last"]
 
 
@@ -128,11 +133,33 @@ def forecasts_table(forecast_input: pd.DataFrame, truth: pd.DataFrame, parts, cu
     return fits, pd.concat(out, ignore_index=True)
 
 
+def split_forecast(forecasts: pd.DataFrame) -> pd.DataFrame:
+    """R6 split forecast (step 8b): V = 1.18 V + resistance (later-half line) + catalyst_rest (ln(t) curve) at every
+    check-up both are forecast at; no band. NaN where either model has no forecast (fewer than 5 loops)."""
+    keys = ["cutoff_h", "tech", "loop"]
+    pieces = []
+    for part, model in SPLIT.items():
+        p = forecasts[(forecasts["part"] == part) & (forecasts["model"] == model)]
+        if p.empty:
+            raise ValueError(f"no {model} forecasts of {part}")
+        pieces.append(p[keys + ["t", "forecast"]].rename(columns={"t": f"t_{part}", "forecast": part}))
+    d = pieces[0].merge(pieces[1], on=keys, how="outer", validate="one_to_one", indicator=True)
+    if (d["_merge"] != "both").any():
+        raise ValueError("the two parts are not forecast at the same check-ups")
+    if not np.allclose(d["t_resistance"], d["t_catalyst_rest"]):
+        raise ValueError("the two parts are not forecast at the same time")
+    return pd.DataFrame({"cutoff_h": d["cutoff_h"], "part": "V", "model": "split", "tech": d["tech"],
+                         "loop": d["loop"], "t": d["t_resistance"],
+                         "forecast": config.E_REV_V + d["resistance"] + d["catalyst_rest"],
+                         "se": np.nan, "low": np.nan, "high": np.nan})
+
+
 def main() -> None:
     print("Reading forecast_input.parquet (step 5) and the truth check-up times (step 7a) ...")
     forecast_input = pd.read_parquet(config.FORECAST_INPUT_PARQUET)
     truth = pd.read_parquet(config.TRUTH_PARQUET, columns=["tech", "loop", "t", "available_at_first"])
     fits, forecasts = forecasts_table(forecast_input, truth, score.PARTS, config.CUTOFFS_H)
+    forecasts = pd.concat([forecasts, split_forecast(forecasts)], ignore_index=True)  # step 8b
     fits.to_parquet(config.FORECAST_FITS_PARQUET, index=False)
     forecasts.to_parquet(config.FORECASTS_PARQUET, index=False)
     for part in score.PARTS:

@@ -126,6 +126,65 @@ def test_forecasts_only_at_truth_check_ups_after_the_cut_off():
         pd.testing.assert_frame_equal(mine[expected.columns], expected)
 
 
+def made_up_forecasts():
+    """Forecast rows of three check-ups at two cut-offs: the split's two models, plus models it must not use."""
+    rows = []
+    for cutoff_h, loops in [(1000, [20, 21, 22]), (2000, [40, 41, 42])]:
+        for k, loop in enumerate(loops):
+            t = 25.0 + 50 * loop
+            for part, model, value in [("resistance", "later_half", 0.37 + 0.001 * k),
+                                       ("resistance", "straight", 9.0),
+                                       ("catalyst_rest", "log", 0.38 + 0.002 * k),
+                                       ("catalyst_rest", "later_half", 9.0),
+                                       ("V", "log", 9.0)]:
+                rows.append({"cutoff_h": cutoff_h, "part": part, "model": model, "tech": 5, "loop": loop, "t": t,
+                             "forecast": value, "se": 0.001, "low": value - 0.002, "high": value + 0.002})
+    return pd.DataFrame(rows)
+
+
+def test_split_forecast_is_the_sum_by_hand():
+    got = forecast.split_forecast(made_up_forecasts()).set_index(["cutoff_h", "loop"])
+    assert len(got) == 6 and (got["part"] == "V").all() and (got["model"] == "split").all()
+    for cutoff_h, first in [(1000, 20), (2000, 40)]:
+        for k in range(3):
+            row = got.loc[(cutoff_h, first + k)]
+            assert row["forecast"] == pytest.approx(1.18 + (0.37 + 0.001 * k) + (0.38 + 0.002 * k), abs=1e-15)
+            assert row["t"] == 25.0 + 50 * (first + k) and row["tech"] == 5
+    assert got[["se", "low", "high"]].isna().all().all()  # no band (R6: MAE and end miss only)
+
+
+def test_split_forecast_needs_both_models():
+    f = made_up_forecasts()
+    mask = (f["part"] == "catalyst_rest") & (f["model"] == "log") & (f["cutoff_h"] == 1000)
+    f.loc[mask, ["forecast", "se", "low", "high"]] = np.nan  # as when the ln(t) curve has fewer than 5 loops
+    got = forecast.split_forecast(f)
+    assert got.loc[got["cutoff_h"] == 1000, "forecast"].isna().all()
+    assert got.loc[got["cutoff_h"] == 2000, "forecast"].notna().all()
+
+
+def test_split_forecast_refuses_mismatched_check_ups():
+    f = made_up_forecasts()
+    with pytest.raises(ValueError, match="same check-ups"):
+        forecast.split_forecast(f.drop(index=f.index[(f["part"] == "resistance") & (f["loop"] == 21)]))
+    shifted = f["t"].where(~((f["part"] == "catalyst_rest") & (f["loop"] == 41)), f["t"] + 1)
+    with pytest.raises(ValueError, match="same time"):
+        forecast.split_forecast(f.assign(t=shifted))
+    with pytest.raises(ValueError, match="no log forecasts of catalyst_rest"):
+        forecast.split_forecast(f[f["part"] != "catalyst_rest"])
+
+
+def test_split_forecast_from_the_fits():
+    """The split from forecasts_table equals 1.18 V + predict() of its two fits."""
+    d = made_up(value=lambda t: 1.9 + 2e-5 * t, noise=0.002)
+    truth = pd.DataFrame({"tech": 5, "loop": [20, 30], "t": [1037.0, 1537.0], "available_at_first": [1035.5, 1535.5]})
+    _, f = forecast.forecasts_table(d, truth, ["resistance", "catalyst_rest"], [1000])
+    got = forecast.split_forecast(f)
+    r = forecast.predict(forecast.fit_model(d, "resistance", "later_half", 1000), truth["t"])
+    c = forecast.predict(forecast.fit_model(d, "catalyst_rest", "log", 1000), truth["t"])
+    assert got["forecast"].to_numpy() == pytest.approx(1.18 + r["forecast"].to_numpy() + c["forecast"].to_numpy(),
+                                                       abs=1e-15)
+
+
 # ---------- full data ----------
 
 needs_full = pytest.mark.skipif(not config.FORECAST_INPUT_PARQUET.exists(), reason="run `python -m pemwe.recovery` first")
@@ -185,3 +244,22 @@ def test_full_forecasts_of_the_parts():
         rows = forecast.fit_rows(fin, cutoff_h, "catalyst_3c")
         assert (rows["available_at_3c"] < cutoff_h).all()
         assert len(rows) <= len(forecast.fit_rows(fin, cutoff_h, "V"))
+
+
+@needs_full
+def test_full_split_forecast():
+    """Step 8b: a split forecast of V at every truth check-up after every cut-off (both models fit everywhere)."""
+    if not config.TRUTH_PARQUET.exists():
+        pytest.skip("run `python -m pemwe.score` first")
+    fin = pd.read_parquet(config.FORECAST_INPUT_PARQUET)
+    truth = pd.read_parquet(config.TRUTH_PARQUET)
+    _, f = forecast.forecasts_table(fin, truth, ["resistance", "catalyst_rest"], config.CUTOFFS_H)
+    got = forecast.split_forecast(f)
+    for cutoff_h in config.CUTOFFS_H:
+        assert (got["cutoff_h"] == cutoff_h).sum() == int((truth["available_at_first"] >= cutoff_h).sum())
+    assert got["forecast"].notna().all() and got[["se", "low", "high"]].isna().all().all()
+    keys = ["cutoff_h", "tech", "loop"]
+    r = f[(f["part"] == "resistance") & (f["model"] == "later_half")].set_index(keys)["forecast"]
+    c = f[(f["part"] == "catalyst_rest") & (f["model"] == "log")].set_index(keys)["forecast"]
+    by_hand = (1.18 + r + c).loc[got.set_index(keys).index]
+    assert got["forecast"].to_numpy() == pytest.approx(by_hand.to_numpy(), abs=1e-15)

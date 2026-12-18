@@ -98,10 +98,15 @@ def score_tables(err: pd.DataFrame, truth: pd.DataFrame) -> tuple[pd.DataFrame, 
     rows, by_h = [], []
     for (cutoff_h, part, model), g in err.groupby(["cutoff_h", "part", "model"], sort=False):
         end = g[(g["t"] >= END_FROM_H) & (g["t"] < config.T_CLEAN_MAX_H)]
+        has_band = g["low"].notna() & g["high"].notna()
+        if has_band.any() and not has_band.all():
+            raise ValueError("some forecasts of one model have a band, some not")
+        band = bool(has_band.all())  # no band (the split forecast, step 8b): coverage, width and useful until are NaN
         rows.append({"cutoff_h": cutoff_h, "part": part, "model": model, **_errors_mv(g["error"]),
                      "end_miss_mV": 1000 * end["error"].mean() if len(end) else np.nan, "n_end": len(end),
-                     "coverage": 1 - g["outside"].mean(), "band_width_mV": 1000 * (g["high"] - g["low"]).mean(),
-                     "useful_until_h": useful_until(g),
+                     "coverage": 1 - g["outside"].mean() if band else np.nan,
+                     "band_width_mV": 1000 * (g["high"] - g["low"]).mean() if band else np.nan,
+                     "useful_until_h": useful_until(g) if band else np.nan,
                      "noise_floor_mV": 1000 * noise_floor(truth, part, cutoff_h),
                      "note": CATALYST_3C_WARNING if part == "catalyst_3c" else ""})
         h = (g["t"] - cutoff_h) // HORIZON_BIN_H * HORIZON_BIN_H
