@@ -1,7 +1,8 @@
 """Steps 7b and 7c: the four forecast models, their 90 % band (TEST_RULES.md, R4 and R5), and the forecasts.
 
 Run it with:  python -m pemwe.forecast
-It reads forecast_input.parquet (step 5) and truth.parquet (step 7a), and writes, for the total voltage V:
+It reads forecast_input.parquet (step 5) and truth.parquet (step 7a), and writes, for the total voltage V and the
+parts (step 8a: resistance, catalyst_rest and catalyst_3c; TEST_RULES.md, R3):
 - forecast_fits.parquet: the fit of each model at each forecast cut-off (a, b, their clustered covariance, s and
   the counts);
 - forecasts.parquet: each model's forecast, se(t) and 90 % band (low, high) at every truth check-up not used in
@@ -26,7 +27,7 @@ It reads forecast_input.parquet (step 5) and truth.parquet (step 7a), and writes
 import numpy as np
 import pandas as pd
 
-from pemwe import config
+from pemwe import config, score
 
 MODELS = {"straight": 2, "flat": 1, "log": 2, "later_half": 2}  # model -> p, the number of fitted parameters
 MIN_LOOPS = 5
@@ -131,20 +132,23 @@ def main() -> None:
     print("Reading forecast_input.parquet (step 5) and the truth check-up times (step 7a) ...")
     forecast_input = pd.read_parquet(config.FORECAST_INPUT_PARQUET)
     truth = pd.read_parquet(config.TRUTH_PARQUET, columns=["tech", "loop", "t", "available_at_first"])
-    fits, forecasts = forecasts_table(forecast_input, truth, ["V"], config.CUTOFFS_H)
+    fits, forecasts = forecasts_table(forecast_input, truth, score.PARTS, config.CUTOFFS_H)
     fits.to_parquet(config.FORECAST_FITS_PARQUET, index=False)
     forecasts.to_parquet(config.FORECASTS_PARQUET, index=False)
-    show = fits[["cutoff_h", "model", "n_loops", "n_checkups", "t_first"]].copy()
-    show["a (V)"] = fits["a"]
-    show["b (mV per 1,000 h, or per unit of ln t)"] = 1e6 * fits["b"].where(fits["model"] != "log", fits["b"] / 1000)
-    show["s (mV)"] = 1000 * fits["s"]
-    print("Fits of V:")
-    print(show.round(4).to_string(index=False))
-    last = forecasts.loc[forecasts.groupby(["cutoff_h", "model"])["t"].idxmax()]
+    for part in score.PARTS:
+        f = fits[fits["part"] == part]
+        show = f[["cutoff_h", "model", "n_loops", "n_checkups", "t_first"]].copy()
+        show["a (V)"] = f["a"]
+        show["b (mV per 1,000 h, or per unit of ln t)"] = 1e6 * f["b"].where(f["model"] != "log", f["b"] / 1000)
+        show["s (mV)"] = 1000 * f["s"]
+        print(f"Fits of {part}:" + (f" ({score.CATALYST_3C_WARNING})" if part == "catalyst_3c" else ""))
+        print(show.round(4).to_string(index=False))
+    v = forecasts[forecasts["part"] == "V"]
+    last = v.loc[v.groupby(["cutoff_h", "model"])["t"].idxmax()]
     last = last.assign(half_band_mV=1000 * (last["high"] - last["forecast"]))
     print("Forecast of V at the last truth check-up (no truth values here; scores are step 7d):")
     print(last[["cutoff_h", "model", "loop", "t", "forecast", "low", "high", "half_band_mV"]].round(4).to_string(index=False))
-    print("Forecast rows per cut-off:", forecasts.groupby("cutoff_h").size().to_dict())
+    print("Forecast rows per cut-off (all parts):", forecasts.groupby("cutoff_h").size().to_dict())
     print(f"Saved: {config.FORECAST_FITS_PARQUET} and {config.FORECASTS_PARQUET.name}")
 
 

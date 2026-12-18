@@ -15,7 +15,8 @@ Values in V, as in forecast_input; printouts in mV.
 
 7d reads truth.parquet and forecasts.parquet (step 7c) and scores every forecast against the used truth check-ups
 it was made for (R6; error = forecast - truth, in mV):
-- scores.parquet, one row per cut-off, part and model: n, bias (mean error), MAE, RMSE; end miss (mean error over
+- scores.parquet, one row per cut-off, part and model (step 8a: V, resistance, catalyst_rest and catalyst_3c, the
+  last always with its noise warning in the column note; TEST_RULES.md, R3): n, bias (mean error), MAE, RMSE; end miss (mean error over
   the check-ups with t from 12,600 to 13,600 h); band coverage (share of check-ups inside the band) and mean band
   width (high - low); useful until (t of the first of three used check-ups in a row outside the band; empty if
   that never happens); the noise floor of that part from the cut-off on.
@@ -33,6 +34,8 @@ CURVE = split.CURVE
 CHECKUP = ["tech", "loop"]
 PARTS = ["V", "resistance", "catalyst_rest", "catalyst_3c"]  # R6: V and the parts that are scored
 FLAGS = ["event_overlap", "first_after_event", "T_unreliable"]  # R6: final flags that leave a check-up out
+CATALYST_3C_WARNING = ("catalyst part on its own: noisy after about 4,640 h, loop to loop 6.8 to 9.6 mV, "
+                       "against 1.4 to 2.2 mV before")  # TEST_RULES.md, R3 (Vadi's proposal after step 4d)
 END_FROM_H = 12_600.0  # R6: the end miss is the mean error over the last 1,000 h of the clean window
 HORIZON_BIN_H = 1_000.0
 
@@ -99,7 +102,8 @@ def score_tables(err: pd.DataFrame, truth: pd.DataFrame) -> tuple[pd.DataFrame, 
                      "end_miss_mV": 1000 * end["error"].mean() if len(end) else np.nan, "n_end": len(end),
                      "coverage": 1 - g["outside"].mean(), "band_width_mV": 1000 * (g["high"] - g["low"]).mean(),
                      "useful_until_h": useful_until(g),
-                     "noise_floor_mV": 1000 * noise_floor(truth, part, cutoff_h)})
+                     "noise_floor_mV": 1000 * noise_floor(truth, part, cutoff_h),
+                     "note": CATALYST_3C_WARNING if part == "catalyst_3c" else ""})
         h = (g["t"] - cutoff_h) // HORIZON_BIN_H * HORIZON_BIN_H
         for start, gh in g.groupby(h):
             by_h.append({"cutoff_h": cutoff_h, "part": part, "model": model, "from_h": start,
@@ -116,14 +120,17 @@ def main_scores() -> None:
     scores.to_parquet(config.SCORES_PARQUET, index=False)
     by_h.to_parquet(config.SCORES_BY_HORIZON_PARQUET, index=False)
 
-    show = scores.copy()
-    show["coverage %"] = 100 * show.pop("coverage")
-    print("Scores (mV; error = forecast - truth; used technique 5 check-ups after each cut-off, up to 13,600 h):")
-    print(show.drop(columns="part").round(2).to_string(index=False))
-    mae = by_h.pivot_table(index=["cutoff_h", "model"], columns="from_h", values="mae_mV", sort=False)
-    mae.columns = [f"{int(c):,}-" for c in mae.columns]
-    print("MAE (mV) per 1,000 h after the cut-off (column = hours after the cut-off):")
-    print(mae.round(1).to_string())
+    for part in scores["part"].unique():
+        show = scores[scores["part"] == part].drop(columns=["part", "note"])
+        show["coverage %"] = 100 * show.pop("coverage")
+        print(f"Scores of {part} (mV; error = forecast - truth; used technique 5 check-ups after each cut-off, "
+              f"up to 13,600 h):" + (f"\n  WARNING: {CATALYST_3C_WARNING}" if part == "catalyst_3c" else ""))
+        print(show.round(2).to_string(index=False))
+        mae = by_h[by_h["part"] == part].pivot_table(index=["cutoff_h", "model"], columns="from_h", values="mae_mV",
+                                                    sort=False)
+        mae.columns = [f"{int(c):,}-" for c in mae.columns]
+        print(f"MAE of {part} (mV) per 1,000 h after the cut-off (column = hours after the cut-off):")
+        print(mae.round(1).to_string())
     print(f"Saved: {config.SCORES_PARQUET} and {config.SCORES_BY_HORIZON_PARQUET.name}")
 
 

@@ -3,7 +3,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from pemwe import config, forecast, temperature
+from pemwe import config, forecast, score, temperature
 
 
 def made_up(n_loops=20, value=lambda t: 1.9 + 0.0 * t, noise=0.0, seed=1):
@@ -168,3 +168,20 @@ def test_full_forecasts_of_v():
         assert (got["cutoff_h"] == cutoff_h).sum() == 4 * n
     assert got[["forecast", "se", "low", "high"]].notna().all().all()
     assert ((got["low"] < got["forecast"]) & (got["forecast"] < got["high"])).all()
+
+
+@needs_full
+def test_full_forecasts_of_the_parts():
+    """Step 8a: every part at every cut-off; catalyst_3c only from check-ups complete before the cut-off."""
+    if not config.TRUTH_PARQUET.exists():
+        pytest.skip("run `python -m pemwe.score` first")
+    fin = pd.read_parquet(config.FORECAST_INPUT_PARQUET)
+    truth = pd.read_parquet(config.TRUTH_PARQUET)
+    fits, got = forecast.forecasts_table(fin, truth, score.PARTS, config.CUTOFFS_H)
+    assert fits["a"].notna().all() and len(fits) == 4 * 4 * 3  # parts x models x cut-offs
+    for cutoff_h in config.CUTOFFS_H:
+        n = int((truth["available_at_first"] >= cutoff_h).sum())
+        assert (got[got["cutoff_h"] == cutoff_h].groupby("part").size() == 4 * n).all()
+        rows = forecast.fit_rows(fin, cutoff_h, "catalyst_3c")
+        assert (rows["available_at_3c"] < cutoff_h).all()
+        assert len(rows) <= len(forecast.fit_rows(fin, cutoff_h, "V"))
