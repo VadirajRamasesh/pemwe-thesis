@@ -91,7 +91,7 @@ Read this file, DECISIONS.md and TEST_RULES.md (the approved step 6 test rules) 
 
 - No neural networks.
 - No fit may use data after its cut-off. A test must prove it.
-- Every cut-off is applied to `available_at` (the time a reading or split is final: the first raw row, of any technique, after its hold and EIS in the run they come from; each label is read from its first physical run, so a later repeat never changes it), never to `t` (the time of the voltage hold, minutes earlier). `tests/test_no_peeking.py` proves it for steps 2 to 5, both ways (no row too many, none missing), also at stress cut-offs inside sweeps, gaps and check-ups. A curve is split only once its run is over (`run_over`).
+- Every cut-off is applied to `available_at` (the time a reading or split is final: the first raw row, of any technique, after its hold and EIS in the run they come from; each label is read from its first physical run, so a later repeat never changes it), never to `t` (the time of the voltage hold, minutes earlier). `tests/test_no_peeking.py` proves it for steps 2 to 5 and the step 7 forecasts, both ways (no row too many, none missing), also at stress cut-offs inside sweeps, gaps and check-ups. A curve is split only once its run is over (`run_over`).
 - A forecast at a cut-off uses only the rows of `forecast_input.parquet` for that cut-off (step 5: the `curves_80.parquet` parts, with temperature slopes from data before the cut-off only, on the recovered level, with R̂ from pairs before the cut-off only, and the event flags as known at the cut-off). The event flags in `curves.parquet` and `curves_t.parquet` are hindsight (all data): for description and scoring only.
 - Chemistry data: cross-check only.
 - Never mix datasets.

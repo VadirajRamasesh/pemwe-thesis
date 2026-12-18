@@ -20,17 +20,22 @@ steps 2 to 3 and 4c to 5: 76.28 h (loop 1's 3 A/cm² sweep still running), 2,345
 maintenance gap: an open gap), 5,050 h (before the 5,057 h extraction is documented; loop 97 cycle 0 later has a
 restart stub) and 5,058 h (5,057 h documented, its gap not yet 0.5 h long: pending). The event flags in curves_t
 are hindsight and are not compared; the flags as known at the cut-off are, in curves_80 and forecast_input.
+
+Step 7e: wherever the forecast input is compared (1,000, 2,000, 3,024, 5,000 and 13,600 h and the stress cut-offs
+from 76.28 h on), a forecast of V made at that cut-off must use the same rows both ways and give the same fits of
+the four models and the same forecasts and bands.
 """
 import numpy as np
 import pandas as pd
 import pytest
 
-from pemwe import checkup, config, flags, recovery, split, temperature
+from pemwe import checkup, config, flags, forecast, recovery, split, temperature
 
 INSIDE_CHECKUP_H = 3_024.0  # cycle 2 of technique 5, loop 57 (see the module docstring)
 STRESS_CUTS = [76.28, 2_345, 5_050, 5_058]  # step 5b: the Codex review's regression cases
 CUTS = [76.25, 1000, 2000, INSIDE_CHECKUP_H, 5000, config.T_CLEAN_MAX_H] + STRESS_CUTS
 HINDSIGHT = ["event_overlap", "first_after_event", "event"]  # curves_t: final flags, not as known at the cut-off
+FORECAST_TIMES = [100.0, 6_000.0, 13_000.0]  # step 7e: forecasts and bands are compared at these times
 
 needs_full = pytest.mark.skipif(not config.EC_PARQUET.exists(), reason="run `python -m pemwe.load` first")
 
@@ -104,6 +109,16 @@ def compare_4_to_5(got_tables, full_tables, cut):
         assert len(mine) > 0
         pd.testing.assert_frame_equal(got_table[got_table["cutoff_h"] == cut].reset_index(drop=True), mine,
                                       check_dtype=False)
+    compare_forecasts(forecast_input, full_forecast_input, cut)
+
+
+def compare_forecasts(got_fin, full_fin, cut):
+    """Step 7e: a forecast of V at the cut-off uses the same rows both ways and gives the same fits and bands."""
+    same_both_ways(forecast.fit_rows(got_fin, cut, "V"), forecast.fit_rows(full_fin, cut, "V"), split.CURVE)
+    got, mine = (forecast.fits_table(f, ["V"], [cut]) for f in (got_fin, full_fin))
+    pd.testing.assert_frame_equal(got, mine, check_dtype=False)
+    for fit_got, fit_mine in zip(got.to_dict("records"), mine.to_dict("records")):
+        pd.testing.assert_frame_equal(forecast.predict(fit_got, FORECAST_TIMES), forecast.predict(fit_mine, FORECAST_TIMES))
 
 
 @needs_full
