@@ -121,3 +121,8 @@ FORECASTS_PARQUET = PROCESSED_DIR / "forecasts.parquet"
 # the cut-off.
 SCORES_PARQUET = PROCESSED_DIR / "scores.parquet"
 SCORES_BY_HORIZON_PARQUET = PROCESSED_DIR / "scores_by_horizon.parquet"
+
+# Output of step 8c: the main comparison (TEST_RULES.md, R6: the split forecast against each of the four models
+# fitted to V) and which part carries the miss of V.
+COMPARISON_PARQUET = PROCESSED_DIR / "comparison.parquet"
+MISS_BY_PART_PARQUET = PROCESSED_DIR / "miss_by_part.parquet"

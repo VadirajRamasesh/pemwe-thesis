@@ -60,6 +60,7 @@ Code that splits the cell voltage into resistance and catalyst parts, removes th
 | 2026-12-18 | Step 8 plan approved (Vadi): 8a the parts (resistance, catalyst + rest and catalyst_3c, four models each, scored; catalyst_3c always with its noise warning), 8b the split forecast (no band), 8c the main comparison and the miss by part, 8d the no-peeking test for the parts and the split forecast, 8e docs and plot suggestions. Q1: the split forecast exists at a cut-off only if both of its models have at least 5 loops. Q2: "which part carries the miss" is also shown for the split forecast. |
 | 2026-12-18 | Step 8a: `python -m pemwe.forecast` fits and forecasts V, resistance, catalyst_rest and catalyst_3c; `python -m pemwe.score --forecasts` scores them all. catalyst_3c is fitted only on check-ups complete before the cut-off (as in forecast_input) and its scores carry the noise warning of R3 (column note, and in the printouts). For each model, V's bias and end miss equal the sum of the two parts' (tested). |
 | 2026-12-18 | Step 8b: the split forecast (R6), `forecast.split_forecast`: V = 1.18 V + the later-half line of resistance + the ln(t) curve of catalyst_rest, at every truth check-up after each cut-off; saved in forecasts.parquet as part "V", model "split", and scored with V by `python -m pemwe.score --forecasts`. No band: coverage, band width and useful until are NaN for it (R6: MAE and end miss only). NaN where either model has no forecast (Q1). Tested: it equals the sum by hand, and its bias and end miss equal the two parts' added. |
+| 2026-12-18 | Step 8c: `python -m pemwe.compare` (new module, after `python -m pemwe.score --forecasts`) writes comparison.parquet (R6 main comparison: each of the four models fitted to V against the split forecast, MAE and end miss, differences split - model) and miss_by_part.parquet (V's bias and end miss next to resistance's and catalyst_rest's under the models that make each forecast, the split forecast included; Q2). Misses in mV, not shares, because the parts can miss in opposite directions. Checked: the parts' misses add up to V's, and the compared forecasts are scored on the same check-ups. A new module because score.py cannot import forecast.py (forecast imports score). |
 | Earlier | Scoring only up to 13,600 h. Cut-offs at 1,000, 2,000 and 5,000 h. No neural networks. Chemistry for cross-checks only. Datasets never mixed. Test rules fixed before any forecast (step 6). |
 
 ## Open
@@ -90,7 +91,7 @@ Code that splits the cell voltage into resistance and catalyst parts, removes th
 | 5b Fixes after the Codex review of steps 3b to 5 | Done: both synthetic failures of the review fixed (no HFR from a crossing across runs; a missing E_rev gives reason "missing E_rev", also for the E_rev(T) split); first run wins and available_at = the first raw row after the hold and its EIS; a curve is split only once its run is over; event flags as known at each cut-off (flags_at.parquet); recovery guards and a pair-level available_at_3c; no-peeking test both ways, also at 76.28, 2,345, 5,050 and 5,058 h; blocked validation of the temperature corrections, no correction decision changes. 2,397 splits; curves before 1,000 / 2,000 / 5,000 / 13,600 h unchanged (114 / 231 / 579 / 1,563); 122 tests pass |
 | 6 Test rules (STOP POINT) | Done: approved by Vadi on 18 Dec (TEST_RULES.md, with his answers to D1 to D10). Changed once under R13 (the split forecast in R6) |
 | 7 Baseline forecast | Done: the four models' forecasts of V at 1,000, 2,000 and 5,000 h, scored (Data notes, step 7d); no-peeking test for the forecasts passes (144 tests pass). 7a truth table done (259 technique 5 check-ups, 236 used; noise floor of V 1.47 / 1.51 / 1.70 mV from 1,000 / 2,000 / 5,000 h; 127 tests pass); 7b the four models and the band done (138 tests pass); 7c the forecasts of V done (140 tests pass); 7d the scores of V done (144 tests pass); 7e no-peeking test for the forecasts done |
-| 8 Forecast each part | In progress: 8a the parts, forecast and scored; 8b the split forecast (153 tests pass) |
+| 8 Forecast each part | In progress: 8a the parts, forecast and scored; 8b the split forecast; 8c the main comparison and the miss by part (159 tests pass) |
 | 9 to 15 | Not started |
 
 ## Data notes (step 2)
@@ -220,6 +221,21 @@ Development evidence (R1; the pairing was chosen knowing this dataset's shapes).
 - The split forecast undershoots V at every cut-off (bias −59.7 / −32.7 / −16.8 mV), and almost all of the miss is the resistance part's later-half line; the ln(t) curve of catalyst + rest misses by at most 4.3 mV at the end.
 - The comparison with the four models fitted to V is step 8c.
 
+## Data notes (step 8c: main comparison and the miss by part)
+
+Development evidence (R1). Split forecast minus each model fitted to V, in mV (negative = the split forecast misses less):
+
+| Cut-off | MAE: straight / flat / log / later half | \|End miss\|: straight / flat / log / later half |
+| --- | --- | --- |
+| 1,000 h | +2.4 / +20.7 / +27.6 / +18.2 | +3.5 / +49.4 / +59.4 / +34.3 |
+| 2,000 h | −6.6 / +0.2 / +8.3 / +27.0 | −8.2 / +6.2 / +18.8 / +59.0 |
+| 5,000 h | +13.1 / −16.1 / −10.6 / −1.6 | +25.0 / −25.3 / −16.7 / −0.4 |
+
+- The split forecast misses less than the model fitted to V in 4 of the 12 pairs, by MAE and by end miss alike (2,000 h straight; 5,000 h flat, log and later half). At 1,000 h it misses more than all four.
+- The best forecast of V at each cut-off: log at 1,000 h (MAE 32.2 mV), later half at 2,000 h (5.7 mV), straight at 5,000 h (3.8 mV). At 2,000 and 5,000 h, V's small end miss is two large part misses of opposite sign that cancel: later half at 2,000 h, resistance −68.5 and catalyst + rest +61.2 mV (V −7.3 mV); straight at 5,000 h, −44.2 and +44.3 mV (V +0.1 mV). At 1,000 h the log curve's two part misses have the same sign (−55.2 and −4.3 mV).
+- In the split forecast almost all of V's miss is resistance (end miss −114.7 / −68.5 / −26.3 mV); catalyst + rest stays within 4.3 mV. Every resistance forecast undershoots (step 8a), so the split forecast is only as good as the resistance forecast, and none of the four shapes, fitted before the HFR starts to rise (about 4,500 h), forecasts that rise.
+- Observation, not a claim tested here: a small miss of V can hide two large part misses; the miss by part shows which part fails.
+
 ## Next step
 
-Step 8c: the main comparison (the split forecast against each of the four models fitted to V, by MAE and end miss, at every cut-off) and which part carries the miss (V's bias and end miss divided between resistance and catalyst + rest, for each model and the split forecast), then 8d and 8e. Line-by-line explanation postponed (Vadi, 17 Dec): part 4 of step 2, step 3, 3b, step 4, step 5, step 5b and step 7.
+Step 8d: the no-peeking test extended to the parts and the split forecast (with a planted leak), then 8e (Data notes for step 8, plot suggestions). Line-by-line explanation postponed (Vadi, 17 Dec): part 4 of step 2, step 3, 3b, step 4, step 5, step 5b and step 7.
