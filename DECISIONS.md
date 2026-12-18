@@ -255,7 +255,7 @@ Development evidence (R1). Split forecast minus each model fitted to V, in mV (n
 Development evidence (R1): the split pairing and the temperature and three-cycle choices were made knowing this dataset; the second dataset (step 15) is the confirmatory test. Details in the step 8a, 8b and 8c notes above.
 
 - What a short test misses at the end of the clean window (end miss, 12,600 to 13,600 h): the main model (straight line on V) +115.4 / +74.5 / +0.1 mV from 1,000 / 2,000 / 5,000 h; the split forecast −119.0 / −66.3 / −25.1 mV.
-- Resistance: every forecast of every model undershoots (end miss −26.3 to −207.5 mV). No shape in R4, fitted on data before the HFR starts to rise (about 4,500 h), has that rise in it.
+- Resistance: every forecast of every model undershoots (end miss −26.3 to −207.5 mV). The HFR rise has no sharp start (step 4d): its median at 3 A/cm² creeps up only from 115.4 to 116.8 mΩ·cm² between 1,500–2,500 h and 4,500–5,500 h, and clearly picks up after about 5,500 h (119.4 at 5,500–6,500 h, 122.8 at 7,500–8,500 h). Every cut-off lies before that pick-up, and no shape in R4, fitted on the slow part, has the later rise in it.
 - Catalyst + rest: the ln(t) curve follows it from every cut-off (MAE 4.5 / 1.9 / 2.0 mV, end miss −4.3 / +2.2 / +1.3 mV).
 - A small miss of V can be two large part misses that cancel (2,000 h later half; 5,000 h straight; step 8c).
 - The 90 % bands are far too narrow: 1 of 48 (part, model, cut-off) reaches 90 % coverage (V, later half, 2,000 h: 100 %); median coverage 4.3 %. Closest: the ln(t) curve of catalyst + rest (64.5 / 89.4 / 75.9 %). By R5 the band holds the fit's own uncertainty and the scatter of the check-ups around it, not a change in the trend's shape after the cut-off.
