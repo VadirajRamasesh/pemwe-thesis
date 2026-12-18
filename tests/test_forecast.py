@@ -113,6 +113,19 @@ def test_sum_of_part_fits_is_the_fit_of_v():
         assert v["a"] == pytest.approx(1.18 + r["a"] + c["a"]) and v["b"] == pytest.approx(r["b"] + c["b"])
 
 
+def test_forecasts_only_at_truth_check_ups_after_the_cut_off():
+    d = made_up(value=lambda t: 1.9 + 2e-5 * t, noise=0.002)
+    truth = pd.DataFrame({"tech": 5, "loop": [18, 19, 20, 30], "t": [937.0, 987.0, 1037.0, 1537.0],
+                          "available_at_first": [935.5, 999.0, 1035.5, 1535.5]})
+    fits, got = forecast.forecasts_table(d, truth, ["V"], [1000])
+    assert len(fits) == 4 and len(got) == 4 * 2  # four models, check-ups of loops 20 and 30 only
+    assert set(got["loop"]) == {20, 30}
+    for model in forecast.MODELS:
+        mine = got[got["model"] == model].reset_index(drop=True)
+        expected = forecast.predict(forecast.fit_model(d, "V", model, 1000), [1037.0, 1537.0])
+        pd.testing.assert_frame_equal(mine[expected.columns], expected)
+
+
 # ---------- full data ----------
 
 needs_full = pytest.mark.skipif(not config.FORECAST_INPUT_PARQUET.exists(), reason="run `python -m pemwe.recovery` first")
@@ -140,3 +153,18 @@ def test_full_sum_of_part_fits_is_the_fit_of_v(full_fits):
             v, r, c = (f.loc[(cutoff_h, model, p)] for p in ["V", "resistance", "catalyst_rest"])
             assert v["a"] == pytest.approx(1.18 + r["a"] + c["a"], abs=1e-12)
             assert v["b"] == pytest.approx(r["b"] + c["b"], abs=1e-12)
+
+
+
+@needs_full
+def test_full_forecasts_of_v():
+    fin = pd.read_parquet(config.FORECAST_INPUT_PARQUET)
+    truth = pd.read_parquet(config.TRUTH_PARQUET) if config.TRUTH_PARQUET.exists() else None
+    if truth is None:
+        pytest.skip("run `python -m pemwe.score` first")
+    fits, got = forecast.forecasts_table(fin, truth, ["V"], config.CUTOFFS_H)
+    for cutoff_h in config.CUTOFFS_H:
+        n = int((truth["available_at_first"] >= cutoff_h).sum())
+        assert (got["cutoff_h"] == cutoff_h).sum() == 4 * n
+    assert got[["forecast", "se", "low", "high"]].notna().all().all()
+    assert ((got["low"] < got["forecast"]) & (got["forecast"] < got["high"])).all()

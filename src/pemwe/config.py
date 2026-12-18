@@ -111,3 +111,8 @@ FORECAST_INPUT_PARQUET = PROCESSED_DIR / "forecast_input.parquet"
 # Output of step 7a: the truth for scoring (TEST_RULES.md, R6): one row per technique 5 check-up in the clean
 # window, the mean of its three curves.
 TRUTH_PARQUET = PROCESSED_DIR / "truth.parquet"
+
+# Output of step 7c: the fits of the four models (TEST_RULES.md, R4) and their forecasts with the 90 % band at every
+# truth check-up after each cut-off.
+FORECAST_FITS_PARQUET = PROCESSED_DIR / "forecast_fits.parquet"
+FORECASTS_PARQUET = PROCESSED_DIR / "forecasts.parquet"

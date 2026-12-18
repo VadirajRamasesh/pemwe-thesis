@@ -1,8 +1,12 @@
-"""Step 7b: the four forecast models and their 90 % band (TEST_RULES.md, R4 and R5).
+"""Steps 7b and 7c: the four forecast models, their 90 % band (TEST_RULES.md, R4 and R5), and the forecasts.
 
 Run it with:  python -m pemwe.forecast
-It reads forecast_input.parquet (step 5) and prints, for the total voltage V at each forecast cut-off, the fit of
-each model (7c adds the forecasts themselves).
+It reads forecast_input.parquet (step 5) and truth.parquet (step 7a), and writes, for the total voltage V:
+- forecast_fits.parquet: the fit of each model at each forecast cut-off (a, b, their clustered covariance, s and
+  the counts);
+- forecasts.parquet: each model's forecast, se(t) and 90 % band (low, high) at every truth check-up not used in
+  the fit (available_at_first at or after the cut-off; Vadi, step 7 Q4), at the check-up's mean t (Q3). The truth
+  table gives only the times; its values are not read here (scoring is step 7d).
 
 - Fit rows (R2): the forecast_input rows of that cut-off only, without the curves flagged event_overlap or
   first_after_event as known at the cut-off; low R² stays.
@@ -111,16 +115,37 @@ def fits_table(forecast_input: pd.DataFrame, parts, cutoffs) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+def forecasts_table(forecast_input: pd.DataFrame, truth: pd.DataFrame, parts, cutoffs):
+    """The fits, and every fit's forecast and band at the truth check-ups not used in it (step 7c)."""
+    fits = fits_table(forecast_input, parts, cutoffs)
+    out = []
+    for fit in fits.to_dict("records"):
+        later = truth[truth["available_at_first"] >= fit["cutoff_h"]]
+        keys = pd.DataFrame({"cutoff_h": fit["cutoff_h"], "part": fit["part"], "model": fit["model"],
+                             "tech": later["tech"].to_numpy(), "loop": later["loop"].to_numpy()})
+        out.append(pd.concat([keys, predict(fit, later["t"])], axis=1))
+    return fits, pd.concat(out, ignore_index=True)
+
+
 def main() -> None:
-    print("Reading forecast_input.parquet (step 5) ...")
+    print("Reading forecast_input.parquet (step 5) and the truth check-up times (step 7a) ...")
     forecast_input = pd.read_parquet(config.FORECAST_INPUT_PARQUET)
-    fits = fits_table(forecast_input, ["V"], config.CUTOFFS_H)
+    truth = pd.read_parquet(config.TRUTH_PARQUET, columns=["tech", "loop", "t", "available_at_first"])
+    fits, forecasts = forecasts_table(forecast_input, truth, ["V"], config.CUTOFFS_H)
+    fits.to_parquet(config.FORECAST_FITS_PARQUET, index=False)
+    forecasts.to_parquet(config.FORECASTS_PARQUET, index=False)
     show = fits[["cutoff_h", "model", "n_loops", "n_checkups", "t_first"]].copy()
     show["a (V)"] = fits["a"]
     show["b (mV per 1,000 h, or per unit of ln t)"] = 1e6 * fits["b"].where(fits["model"] != "log", fits["b"] / 1000)
     show["s (mV)"] = 1000 * fits["s"]
-    print("Fits of V (no forecasts or scores yet; 7c and 7d):")
+    print("Fits of V:")
     print(show.round(4).to_string(index=False))
+    last = forecasts.loc[forecasts.groupby(["cutoff_h", "model"])["t"].idxmax()]
+    last = last.assign(half_band_mV=1000 * (last["high"] - last["forecast"]))
+    print("Forecast of V at the last truth check-up (no truth values here; scores are step 7d):")
+    print(last[["cutoff_h", "model", "loop", "t", "forecast", "low", "high", "half_band_mV"]].round(4).to_string(index=False))
+    print("Forecast rows per cut-off:", forecasts.groupby("cutoff_h").size().to_dict())
+    print(f"Saved: {config.FORECAST_FITS_PARQUET} and {config.FORECASTS_PARQUET.name}")
 
 
 if __name__ == "__main__":
