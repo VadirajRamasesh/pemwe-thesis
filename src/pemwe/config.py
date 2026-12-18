@@ -107,3 +107,7 @@ CURVES_80_PARQUET = PROCESSED_DIR / "curves_80.parquet"
 RECOVERY_PARQUET = PROCESSED_DIR / "recovery.parquet"
 FLAGS_AT_PARQUET = PROCESSED_DIR / "flags_at.parquet"  # step 5b: event flags as known at each cut-off
 FORECAST_INPUT_PARQUET = PROCESSED_DIR / "forecast_input.parquet"
+
+# Output of step 7a: the truth for scoring (TEST_RULES.md, R6): one row per technique 5 check-up in the clean
+# window, the mean of its three curves.
+TRUTH_PARQUET = PROCESSED_DIR / "truth.parquet"
