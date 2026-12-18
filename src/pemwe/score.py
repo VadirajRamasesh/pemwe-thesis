@@ -1,7 +1,8 @@
-"""Step 7a: the truth for scoring (TEST_RULES.md, R6), and the noise floor.
+"""Step 7a: the truth for scoring (TEST_RULES.md, R6) and the noise floor; step 7d: the scores of the forecasts.
 
-Run it with:  python -m pemwe.score
-It reads forecast_input.parquet (step 5) and curves.parquet (steps 4a and 4b), and writes truth.parquet:
+Run it with:  python -m pemwe.score              (7a, before python -m pemwe.forecast)
+              python -m pemwe.score --forecasts  (7d, after python -m pemwe.forecast)
+7a reads forecast_input.parquet (step 5) and curves.parquet (steps 4a and 4b), and writes truth.parquet:
 - One row per technique 5 check-up in the clean window, from the 13,600 h block of forecast_input: parts at 80 °C
   with the slopes of all clean-window data (hindsight is allowed for scoring). Technique 5 is on the recovered
   level as measured, so no r_hat is needed.
@@ -11,7 +12,18 @@ It reads forecast_input.parquet (step 5) and curves.parquet (steps 4a and 4b), a
 - use = False if the check-up does not have all three curves, or if any of its curves has a final (hindsight)
   flag in curves.parquet: event_overlap, first_after_event or T_unreliable. Low R² stays (Vadi, step 4: flag only).
 Values in V, as in forecast_input; printouts in mV.
+
+7d reads truth.parquet and forecasts.parquet (step 7c) and scores every forecast against the used truth check-ups
+it was made for (R6; error = forecast - truth, in mV):
+- scores.parquet, one row per cut-off, part and model: n, bias (mean error), MAE, RMSE; end miss (mean error over
+  the check-ups with t from 12,600 to 13,600 h); band coverage (share of check-ups inside the band) and mean band
+  width (high - low); useful until (t of the first of three used check-ups in a row outside the band; empty if
+  that never happens); the noise floor of that part from the cut-off on.
+- scores_by_horizon.parquet: n, bias, MAE and RMSE per 1,000 h after the cut-off (by the check-up's mean t).
 """
+import argparse
+import sys
+
 import numpy as np
 import pandas as pd
 
@@ -21,6 +33,8 @@ CURVE = split.CURVE
 CHECKUP = ["tech", "loop"]
 PARTS = ["V", "resistance", "catalyst_rest", "catalyst_3c"]  # R6: V and the parts that are scored
 FLAGS = ["event_overlap", "first_after_event", "T_unreliable"]  # R6: final flags that leave a check-up out
+END_FROM_H = 12_600.0  # R6: the end miss is the mean error over the last 1,000 h of the clean window
+HORIZON_BIN_H = 1_000.0
 
 
 def truth_table(forecast_input: pd.DataFrame, curves: pd.DataFrame) -> pd.DataFrame:
@@ -49,7 +63,80 @@ def noise_floor(truth: pd.DataFrame, part: str, from_h: float = 0.0) -> float:
     return float(diff.std(ddof=1) / np.sqrt(2)) if len(diff) > 1 else np.nan
 
 
-def main() -> None:
+def errors(forecasts: pd.DataFrame, truth: pd.DataFrame, part: str) -> pd.DataFrame:
+    """The forecasts of one part next to the used truth check-ups they were made for: error = forecast - truth (V),
+    and whether the truth lies outside the band."""
+    tr = truth.loc[truth["use"], CHECKUP + ["t", part]].rename(columns={"t": "t_truth", part: "truth"})
+    d = forecasts[(forecasts["part"] == part) & forecasts["forecast"].notna()]
+    d = d.merge(tr, on=CHECKUP, how="inner", validate="many_to_one")
+    if not np.allclose(d["t"], d["t_truth"]):
+        raise ValueError("a forecast is not at its truth check-up's time")
+    d = d.drop(columns="t_truth").dropna(subset=["truth"])
+    d["error"] = d["forecast"] - d["truth"]
+    d["outside"] = (d["truth"] < d["low"]) | (d["truth"] > d["high"])
+    return d
+
+
+def useful_until(g: pd.DataFrame) -> float:
+    """t of the first of three check-ups in a row (sorted by t) outside the band; NaN if that never happens."""
+    g = g.sort_values("t")
+    out = g["outside"].to_numpy()
+    start = np.flatnonzero(out[:-2] & out[1:-1] & out[2:]) if len(out) >= 3 else np.array([], dtype=int)
+    return float(g["t"].iloc[start[0]]) if len(start) else np.nan
+
+
+def _errors_mv(e: pd.Series) -> dict:
+    e = 1000 * e
+    return {"n": len(e), "bias_mV": e.mean(), "mae_mV": e.abs().mean(), "rmse_mV": float(np.sqrt((e ** 2).mean()))}
+
+
+def score_tables(err: pd.DataFrame, truth: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """R6 scores 1 to 5 for every cut-off, part and model (err from errors(), any number of parts)."""
+    rows, by_h = [], []
+    for (cutoff_h, part, model), g in err.groupby(["cutoff_h", "part", "model"], sort=False):
+        end = g[(g["t"] >= END_FROM_H) & (g["t"] < config.T_CLEAN_MAX_H)]
+        rows.append({"cutoff_h": cutoff_h, "part": part, "model": model, **_errors_mv(g["error"]),
+                     "end_miss_mV": 1000 * end["error"].mean() if len(end) else np.nan, "n_end": len(end),
+                     "coverage": 1 - g["outside"].mean(), "band_width_mV": 1000 * (g["high"] - g["low"]).mean(),
+                     "useful_until_h": useful_until(g),
+                     "noise_floor_mV": 1000 * noise_floor(truth, part, cutoff_h)})
+        h = (g["t"] - cutoff_h) // HORIZON_BIN_H * HORIZON_BIN_H
+        for start, gh in g.groupby(h):
+            by_h.append({"cutoff_h": cutoff_h, "part": part, "model": model, "from_h": start,
+                         "to_h": start + HORIZON_BIN_H, **_errors_mv(gh["error"])})
+    return pd.DataFrame(rows), pd.DataFrame(by_h)
+
+
+def main_scores() -> None:
+    print("Reading truth.parquet (step 7a) and forecasts.parquet (step 7c) ...")
+    truth = pd.read_parquet(config.TRUTH_PARQUET)
+    forecasts = pd.read_parquet(config.FORECASTS_PARQUET)
+    err = pd.concat([errors(forecasts, truth, part) for part in forecasts["part"].unique()], ignore_index=True)
+    scores, by_h = score_tables(err, truth)
+    scores.to_parquet(config.SCORES_PARQUET, index=False)
+    by_h.to_parquet(config.SCORES_BY_HORIZON_PARQUET, index=False)
+
+    show = scores.copy()
+    show["coverage %"] = 100 * show.pop("coverage")
+    print("Scores (mV; error = forecast - truth; used technique 5 check-ups after each cut-off, up to 13,600 h):")
+    print(show.drop(columns="part").round(2).to_string(index=False))
+    mae = by_h.pivot_table(index=["cutoff_h", "model"], columns="from_h", values="mae_mV", sort=False)
+    mae.columns = [f"{int(c):,}-" for c in mae.columns]
+    print("MAE (mV) per 1,000 h after the cut-off (column = hours after the cut-off):")
+    print(mae.round(1).to_string())
+    print(f"Saved: {config.SCORES_PARQUET} and {config.SCORES_BY_HORIZON_PARQUET.name}")
+
+
+def main(argv=None) -> None:
+    parser = argparse.ArgumentParser(prog="python -m pemwe.score")
+    parser.add_argument("--forecasts", action="store_true", help="step 7d: score forecasts.parquet")
+    if parser.parse_args(sys.argv[1:] if argv is None else argv).forecasts:
+        main_scores()
+    else:
+        main_truth()
+
+
+def main_truth() -> None:
     print("Reading the outputs of steps 4 and 5 ...")
     forecast_input = pd.read_parquet(config.FORECAST_INPUT_PARQUET)
     curves = pd.read_parquet(config.CURVES_PARQUET)

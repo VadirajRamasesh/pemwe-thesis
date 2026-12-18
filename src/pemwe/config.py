@@ -116,3 +116,8 @@ TRUTH_PARQUET = PROCESSED_DIR / "truth.parquet"
 # truth check-up after each cut-off.
 FORECAST_FITS_PARQUET = PROCESSED_DIR / "forecast_fits.parquet"
 FORECASTS_PARQUET = PROCESSED_DIR / "forecasts.parquet"
+
+# Output of step 7d: the scores of the forecasts (TEST_RULES.md, R6), over the whole window and per 1,000 h after
+# the cut-off.
+SCORES_PARQUET = PROCESSED_DIR / "scores.parquet"
+SCORES_BY_HORIZON_PARQUET = PROCESSED_DIR / "scores_by_horizon.parquet"

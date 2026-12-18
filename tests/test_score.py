@@ -61,6 +61,51 @@ def test_noise_floor():
     assert np.isnan(score.noise_floor(truth, "V", from_h=250))  # no pair left
 
 
+def made_up_scoring():
+    """Used truth check-ups of loops 1 to 8 (loop 3 not used) and one model's forecasts at them."""
+    t = [1100.0, 1900.0, 2500.0, 3100.0, 12_000.0, 12_700.0, 13_000.0, 13_500.0]
+    truth = pd.DataFrame({"tech": 5, "loop": range(1, 9), "t": t, "available_at_first": [x + 1 for x in t],
+                          "use": [True, True, False, True, True, True, True, True],
+                          "V": [1.900, 1.901, 1.902, 1.903, 1.950, 1.960, 1.970, 1.980]})
+    fc = np.array([1.901, 1.899, 1.902, 1.903, 1.940, 1.940, 1.940, 1.940])  # errors +1, -2, (0), 0, -10, -20, -30, -40 mV
+    forecasts = pd.DataFrame({"cutoff_h": 1000, "part": "V", "model": "straight", "tech": 5, "loop": range(1, 9),
+                              "t": t, "forecast": fc, "se": 0.001, "low": fc - 0.005, "high": fc + 0.005})
+    return truth, forecasts
+
+
+def test_errors_use_only_used_check_ups():
+    truth, forecasts = made_up_scoring()
+    err = score.errors(forecasts, truth, "V").set_index("loop")
+    assert list(err.index) == [1, 2, 4, 5, 6, 7, 8]
+    assert 1000 * err.loc[1, "error"] == pytest.approx(1.0) and 1000 * err.loc[8, "error"] == pytest.approx(-40.0)
+    assert err["outside"].tolist() == [False, False, False, True, True, True, True]  # band +-5 mV
+    with pytest.raises(ValueError, match="time"):
+        score.errors(forecasts.assign(t=forecasts["t"] + 1), truth, "V")
+
+
+def test_useful_until():
+    g = pd.DataFrame({"t": [1.0, 2, 3, 4, 5, 6, 7, 8], "outside": [False, True, True, False, True, True, True, False]})
+    assert score.useful_until(g.sample(frac=1, random_state=0)) == 5.0  # sorted by t first
+    assert np.isnan(score.useful_until(g.assign(outside=[True, True, False] * 2 + [True, True])))
+
+
+def test_score_tables_by_hand():
+    truth, forecasts = made_up_scoring()
+    scores, by_h = score.score_tables(score.errors(forecasts, truth, "V"), truth)
+    row = scores.iloc[0]
+    e = np.array([1.0, -2, 0, -10, -20, -30, -40])
+    assert row["n"] == 7 and row["bias_mV"] == pytest.approx(e.mean()) and row["mae_mV"] == pytest.approx(np.abs(e).mean())
+    assert row["rmse_mV"] == pytest.approx(np.sqrt(np.mean(e ** 2)))
+    assert row["end_miss_mV"] == pytest.approx(-30.0) and row["n_end"] == 3  # t from 12,600 h on: -20, -30, -40
+    assert row["coverage"] == pytest.approx(3 / 7) and row["band_width_mV"] == pytest.approx(10.0)
+    assert row["useful_until_h"] == 12_000.0
+    assert row["noise_floor_mV"] == pytest.approx(1000 * score.noise_floor(truth, "V", 1000))
+    by = by_h.set_index("from_h")
+    assert list(by.index) == [0.0, 2000.0, 11_000.0, 12_000.0]  # hours after the cut-off; 1,000- holds only loop 3 (not used)
+    assert by.loc[0.0, "n"] == 2 and by.loc[0.0, "bias_mV"] == pytest.approx(-0.5)  # 1,100 and 1,900 h
+    assert by.loc[11_000.0, "n"] == 2 and by.loc[11_000.0, "mae_mV"] == pytest.approx(15.0)  # 12,000 and 12,700 h
+
+
 # ---------- full data ----------
 
 needs_full = pytest.mark.skipif(not config.FORECAST_INPUT_PARQUET.exists(), reason="run `python -m pemwe.recovery` first")
@@ -92,3 +137,22 @@ def test_full_noise_floor(full_truth):
     truth = full_truth[2]
     got = [1000 * score.noise_floor(truth, "V", c) for c in config.CUTOFFS_H]
     assert got == pytest.approx([1.4656, 1.5075, 1.6982], abs=1e-3)  # mV, from 1,000, 2,000 and 5,000 h on
+
+
+@needs_full
+def test_full_scores_of_v(full_truth):
+    if not config.FORECASTS_PARQUET.exists():
+        pytest.skip("run `python -m pemwe.forecast` first")
+    truth = full_truth[2]
+    forecasts = pd.read_parquet(config.FORECASTS_PARQUET)
+    scores, by_h = score.score_tables(score.errors(forecasts, truth, "V"), truth)
+    s = scores.set_index(["cutoff_h", "model"])
+    for cutoff_h, n in [(1000, 217), (2000, 198), (5000, 141)]:  # the used check-ups after each cut-off
+        assert (s.xs(cutoff_h, level="cutoff_h")["n"] == n).all()
+    assert (s["n_end"] == 19).all()
+    # first scores, seen on 18 Dec 2026 (step 7d); a change here means the forecasts or the truth changed
+    straight = s.xs("straight", level="model")
+    assert straight["mae_mV"].tolist() == pytest.approx([57.28, 39.24, 3.84], abs=0.01)
+    assert straight["end_miss_mV"].tolist() == pytest.approx([115.44, 74.46, 0.09], abs=0.01)
+    assert s.loc[(2000, "later_half"), "coverage"] == 1.0 and np.isnan(s.loc[(2000, "later_half"), "useful_until_h"])
+    assert by_h.groupby(["cutoff_h", "model"])["n"].sum().tolist() == [217] * 4 + [198] * 4 + [141] * 4

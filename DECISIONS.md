@@ -55,6 +55,7 @@ Code that splits the cell voltage into resistance and catalyst parts, removes th
 | 2026-12-18 | Step 7a, the truth (R6): truth.parquet, one row per technique 5 check-up in the clean window (13,600 h block of forecast_input), the mean of its three curves for V, resistance, catalyst + rest and catalyst_3c, at their mean t; used unless it lacks a curve or a curve has a final event_overlap, first_after_event or T_unreliable flag. Noise floor = standard deviation of the differences between used check-ups of consecutive loops, / √2, over the check-ups scored at each cut-off. |
 | 2026-12-18 | Step 7b, the four models and the band (forecast.py), as built: fit rows = the cut-off's forecast_input block without event_overlap or first_after_event as known then; each model is part = a + b·x (straight x = t; log x = ln t; later_half x = t on rows with t at or after half the cut-off; flat b = 0 on rows with t in the last 500 h); least squares, covariance of (a, b) clustered by loop with the G/(G − 1) correction of step 4c (the slope's standard error equals step 4c's on the same data, tested); at least 5 loops in the model's rows, else no forecast; s = sqrt(sum of squared check-up residuals / (n − p)) (tested); band = forecast ± 1.645 × sqrt(se(t)² + s²). On the real data, for each model and cut-off, the fit of V equals 1.18 V + the fits of resistance and catalyst + rest (tested). |
 | 2026-12-18 | Step 7c, the forecasts of V: forecast_fits.parquet (each model's fit at 1,000, 2,000 and 5,000 h) and forecasts.parquet (each model's forecast, se(t) and 90 % band at every truth check-up with available_at_first at or after the cut-off, at its mean t: 240 / 221 / 163 check-ups, used or not; scoring keeps the used ones). The truth table gives only the times; its values are first read in step 7d. |
+| 2026-12-18 | Step 7d, the scores (R6) as built: `python -m pemwe.score --forecasts`, after `python -m pemwe.forecast` (the truth must exist before the forecasts, which need its times; the scores need both). Error = forecast − truth over the used technique 5 check-ups after the cut-off; end miss over t from 12,600 to 13,600 h; useful until = t of the first of three used check-ups in a row outside the band (empty if never); horizon bins by the check-up's mean t. scores.parquet and scores_by_horizon.parquet. These are the first scores seen; from now on a model changes only to fix a bug (R6). |
 | Earlier | Scoring only up to 13,600 h. Cut-offs at 1,000, 2,000 and 5,000 h. No neural networks. Chemistry for cross-checks only. Datasets never mixed. Test rules fixed before any forecast (step 6). |
 
 ## Open
@@ -84,7 +85,7 @@ Code that splits the cell voltage into resistance and catalyst parts, removes th
 | 5 Recovery after start-stop | Done: reproduces the 15 Dec check (772 pairs in 258 loops, median −2.83 mV, lower in 247 of 258 loops, resistance −0.78 mV, temperature −0.03 K). R̂ of V at 13,600 h −3.15 / −2.81 / −2.55 mV (cycles 0, 1, 2). forecast_input.parquet: 114 / 231 / 578 / 1,561 rows at 1,000 / 2,000 / 5,000 / 13,600 h. No-peeking test extended to step 5 (fails with a planted R̂ leak), also at a cut-off inside a check-up (3,024 h). 99 tests pass |
 | 5b Fixes after the Codex review of steps 3b to 5 | Done: both synthetic failures of the review fixed (no HFR from a crossing across runs; a missing E_rev gives reason "missing E_rev", also for the E_rev(T) split); first run wins and available_at = the first raw row after the hold and its EIS; a curve is split only once its run is over; event flags as known at each cut-off (flags_at.parquet); recovery guards and a pair-level available_at_3c; no-peeking test both ways, also at 76.28, 2,345, 5,050 and 5,058 h; blocked validation of the temperature corrections, no correction decision changes. 2,397 splits; curves before 1,000 / 2,000 / 5,000 / 13,600 h unchanged (114 / 231 / 579 / 1,563); 122 tests pass |
 | 6 Test rules (STOP POINT) | Done: approved by Vadi on 18 Dec (TEST_RULES.md, with his answers to D1 to D10). Changed once under R13 (the split forecast in R6) |
-| 7 Baseline forecast | In progress: 7a truth table done (259 technique 5 check-ups, 236 used; noise floor of V 1.47 / 1.51 / 1.70 mV from 1,000 / 2,000 / 5,000 h; 127 tests pass); 7b the four models and the band done (138 tests pass); 7c the forecasts of V done (140 tests pass) |
+| 7 Baseline forecast | In progress: 7a truth table done (259 technique 5 check-ups, 236 used; noise floor of V 1.47 / 1.51 / 1.70 mV from 1,000 / 2,000 / 5,000 h; 127 tests pass); 7b the four models and the band done (138 tests pass); 7c the forecasts of V done (140 tests pass); 7d the scores of V done (144 tests pass) |
 | 8 to 15 | Not started |
 
 ## Data notes (step 2)
@@ -151,6 +152,31 @@ Script: `analysis/step5_recovery.py` (measured values, 3 A/cm², all pairs, t < 
 - Noise floor (mV) of the used check-ups from 0 / 1,000 / 2,000 / 5,000 h on: V 1.44 / 1.47 / 1.51 / 1.70; resistance 0.99 / 0.97 / 1.01 / 1.13; catalyst + rest 0.81 / 0.73 / 0.74 / 0.81; catalyst_3c 4.47 / 4.66 / 4.88 / 5.74 (the noise of the three-cycle catalyst part after about 4,640 h).
 - The noise floor of V is larger than resistance and catalyst + rest added in quadrature (1.44 against 1.28 mV from 0 h), so the two parts' check-up-to-check-up changes are positively correlated.
 
+## Data notes (step 7d: first scores of V)
+
+Development evidence (TEST_RULES.md, R1). Used technique 5 check-ups after each cut-off: 217 / 198 / 141; 19 in the end window (12,600 to 13,600 h). Noise floor 1.47 / 1.51 / 1.70 mV.
+
+| Cut-off | Model | MAE (mV) | Bias (mV) | End miss (mV) | Coverage of the 90 % band | Band width (mV) |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1,000 h | straight (main) | 57.3 | +57.2 | +115.4 | 6.0 % | 32.8 |
+| 1,000 h | flat (reference) | 39.0 | −39.0 | −69.6 | 0.5 % | 7.9 |
+| 1,000 h | log | 32.2 | −32.2 | −59.6 | 1.4 % | 14.8 |
+| 1,000 h | later half | 41.5 | +41.4 | +84.7 | 14.3 % | 62.4 |
+| 2,000 h | straight (main) | 39.2 | +39.2 | +74.5 | 0.5 % | 17.2 |
+| 2,000 h | flat (reference) | 32.4 | −32.4 | −60.1 | 3.0 % | 3.3 |
+| 2,000 h | log | 24.4 | −24.4 | −47.5 | 27.3 % | 14.1 |
+| 2,000 h | later half | 5.7 | −4.5 | −7.3 | 100 % | 31.0 |
+| 5,000 h | straight (main) | 3.8 | −2.8 | +0.1 | 80.9 % | 13.0 |
+| 5,000 h | flat (reference) | 33.0 | −33.0 | −50.3 | 0.7 % | 3.6 |
+| 5,000 h | log | 27.5 | −27.5 | −41.7 | 2.1 % | 10.1 |
+| 5,000 h | later half | 18.5 | −18.4 | −25.5 | 1.4 % | 8.0 |
+
+- From 1,000 h no model comes within 30 mV on average: the straight line overshoots (+115 mV at the end; the slope fitted before 1,000 h, +15.0 mV per 1,000 h, is almost three times the one fitted before 5,000 h, +5.5), the flat line and the log curve undershoot (−70 and −60 mV). No band covers more than 14 % of the truth.
+- The main model's error falls from 57.3 to 39.2 to 3.8 mV (MAE) as the cut-off moves from 1,000 to 2,000 to 5,000 h; at 5,000 h it ends within 0.1 mV and its band covers 81 % (target 90 %).
+- The flat line's band does not widen with distance (R5), so it covers 0.5 to 3 % of the truth.
+- No model is picked on these scores: the straight line stays the main model (R4).
+- Observation, cause not checked: the truth V steps up by about 12 mV across cold spell 1 (median 1,970.6 mV at 7,500 to 8,000 h, 7 check-ups; 1,982.8 mV at 8,500 to 9,000 h, 10 check-ups; resistance part +7.0 mV, catalyst + rest +5.4 mV; the spell's own check-ups are left out), then stays at 1,978.6 to 1,979.7 mV until 10,500 h. Most models' MAE peaks in the 8,000 to 9,000 h bin.
+
 ## Next step
 
-Step 7d: the scores of the V forecasts (R6 items 1 to 5, scores.parquet), then 7e (no-peeking test). Line-by-line explanation postponed (Vadi, 17 Dec): part 4 of step 2, step 3, 3b, step 4, step 5 and step 5b.
+Step 7e: the no-peeking test for the forecasts (both ways at every compared cut-off; a planted leak must fail). Line-by-line explanation postponed (Vadi, 17 Dec): part 4 of step 2, step 3, 3b, step 4, step 5 and step 5b.
