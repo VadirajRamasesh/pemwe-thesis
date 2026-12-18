@@ -1,6 +1,6 @@
 # PEMWE thesis: instructions for Claude Code
 
-Read this file and DECISIONS.md at the start of every session.
+Read this file, DECISIONS.md and TEST_RULES.md (the approved step 6 test rules) at the start of every session.
 
 ## Who and what
 
@@ -99,6 +99,7 @@ Read this file and DECISIONS.md at the start of every session.
 
 ## Folder layout
 
+- `TEST_RULES.md` the approved step 6 test rules (cut-offs, models, scoring, alarm, look-ahead warning, no-peeking tests, second dataset); steps 7 to 15 follow them.
 - `notes/` handover notes. Read `notes/handover_2026-12-16.md` before step 2.
 - `data/raw_parts/` the raw data file in five pieces (GitHub refuses files over 100 MB); `python -m pemwe.get_data` rebuilds it.
 - `src/pemwe/` the code. `tests/` pytest tests. `data/raw/` input files (not in git). `data/processed/` outputs (not in git).
