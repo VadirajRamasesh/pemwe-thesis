@@ -1,6 +1,6 @@
 # Step 6: test rules
 
-**Status: APPROVED by Vadi on 18 Dec 2026**, with his answers to decisions D1 to D10 (in the rules below and in the table at the end). Steps 7 to 15 follow these rules. A rule changes only as R13 says.
+**Status: APPROVED by Vadi on 18 Dec 2026**, with his answers to decisions D1 to D10 (in the rules below and in the table at the end). Steps 7 to 15 follow these rules. A rule changes only as R13 says (changes so far: the R13 change log).
 
 How to read this: the rules are numbered R1 to R13. Where a choice was Vadi's, it is marked **Decision Dn** with his answer. All decisions are listed at the end.
 
@@ -14,6 +14,7 @@ Vadi's note (b), word for word: "the temperature and three-cycle choices were ma
   - the three-cycle catalyst part (step 4d, noise after about 4,640 h);
   - the recovery rules (step 5);
   - these rules themselves, written knowing that the HFR rises and the catalyst part turns noisy after about 4,500 h.
+  - the pairing in the split forecast of R6 (resistance from the later-half line, catalyst + rest from the levelling-off curve), chosen knowing this dataset's shapes. Here it is development evidence; the second dataset tests it blind.
 - So the no-peeking tests prove that the code uses no later data. They do not prove that the choices were made blind.
 - All results on this dataset are reported as development evidence. The confirmatory test is the second dataset (R12).
 
@@ -80,14 +81,21 @@ So:
   - A check-up is left out if any of its curves has a final (hindsight) flag in `curves.parquet`: `event_overlap`, `first_after_event` or `T_unreliable`. Low R² stays.
   - Only check-ups not used in the fit (available_at at or after the cut-off) and in the clean window are scored.
   - On this data: 259 technique 5 check-ups in the clean window, all with three split curves. 49 of their curves carry a hindsight event or temperature flag.
-- **Scores**, for each cut-off, part (resistance, catalyst + rest, `catalyst_3c`, and V from the parts) and each of the four models (error = forecast − truth, in mV):
+- **Scores**, for each cut-off, part (resistance, catalyst + rest, `catalyst_3c`, and V) and each of the four models (error = forecast − truth, in mV):
   1. bias (mean error), MAE and RMSE over the whole window;
   2. the same per 1,000 h after the cut-off (how the error grows with distance);
   3. end miss: the mean error over the truth check-ups from 12,600 to 13,600 h (what the short test misses at the end of the clean window);
   4. band coverage (the share of truth check-ups inside the band) and mean band width;
   5. useful until: the first time three truth check-ups in a row lie outside the band.
-- **Main comparison:** V from the parts against the step 7 baseline, by MAE and end miss, and which part carries the miss.
-  - Open (18 Dec, see DECISIONS.md, Open): for all four models, V from the parts is exactly the same model fitted to V, so this comparison is zero by construction. Vadi to decide what replaces it.
+- **Main comparison: the split forecast** (Vadi, 18 Dec; R13 change log). Each part gets its own shape:
+  - resistance from the later-half straight line (model 4);
+  - catalyst + rest from the levelling-off curve a + b·ln(t) (model 3);
+  - V = 1.18 V + both.
+  - It is compared with each of the four models fitted to V directly, by MAE and end miss, at every cut-off.
+  - Why: all four models are least-squares fits, linear in the data, on the same rows, and V = 1.18 V + resistance + (catalyst + rest) holds exactly. So V from the parts under one model is the same as that model fitted to V, and a comparison between the two would be zero by construction.
+  - The split forecast is scored by MAE and end miss only; its two parts keep their own bands (R5).
+  - The pairing was chosen knowing this dataset's shapes (R1, note b).
+- **Which part carries the miss** (unchanged): the miss of V split into the misses of its parts.
 - **Noise floor:** shown next to the scores, per part, as the scatter of the truth check-ups (standard deviation of loop-to-loop differences / √2). An error near the floor cannot be beaten.
 - **No reruns:** a forecast is not rerun after its scores have been seen, except to fix a bug. Then the scores before and after the fix are both logged in DECISIONS.md.
 
@@ -236,6 +244,10 @@ Vadi's note (a), word for word: "the cold-spell flags are retrospective cleaning
 ## R13. Changing these rules
 
 After Vadi's approval, a rule changes only with a DECISIONS.md row: the date, the reason, and whether any score had been seen. If one had, the results under both rules are reported.
+
+Change log:
+
+- 18 Dec 2026 (Vadi; no score seen yet): R6's main comparison, "V from the parts against the step 7 baseline", is replaced by the split forecast, because for each of the four models V from the parts equals that model fitted to V (zero by construction). R1 records that the pairing was chosen knowing this dataset's shapes. "Which part carries the miss" and the per-part alarm comparison (R7) stay as they were.
 
 ## Decisions for Vadi
 
