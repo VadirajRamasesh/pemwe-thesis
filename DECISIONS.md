@@ -63,6 +63,7 @@ Code that splits the cell voltage into resistance and catalyst parts, removes th
 | 2026-12-18 | Step 8c: `python -m pemwe.compare` (new module, after `python -m pemwe.score --forecasts`) writes comparison.parquet (R6 main comparison: each of the four models fitted to V against the split forecast, MAE and end miss, differences split - model) and miss_by_part.parquet (V's bias and end miss next to resistance's and catalyst_rest's under the models that make each forecast, the split forecast included; Q2). Misses in mV, not shares, because the parts can miss in opposite directions. Checked: the parts' misses add up to V's, and the compared forecasts are scored on the same check-ups. A new module because score.py cannot import forecast.py (forecast imports score). |
 | 2026-12-18 | Step 8d: the no-peeking test (tests/test_no_peeking.py, compare_forecasts) now covers every part (V, resistance, catalyst_rest, catalyst_3c): the same fit rows both ways, the same fits of the four models, the same forecasts and bands, and the same split forecast, at 1,000, 2,000, 3,024 (inside a check-up), 5,000 and 13,600 h and the four stress cut-offs. Planted leak (fit rows of the parts, not V, from the 13,600 h block): the step 7e test, V only, passed with it (9 of 9); the step 8d test caught it at all 8 cut-offs below 13,600 h (at 13,600 h the two blocks are the same). Code restored with git checkout; 159 tests pass. At 76.28 h no model has 5 loops yet, so there only the fit rows are compared in substance. |
 | 2026-12-18 | Step 8e: Data notes for step 8 as a whole, and plot proposals for Vadi to choose from (section "Proposals: plots"); no plot is built yet. Step 8 done. |
+| 2026-12-18 | Plots (Vadi): proposals 1, 2, 3 and 6, as PDF and PNG in figures/, kept in git, the same colour for each model in every plot. `python -m pemwe.plots` (after `python -m pemwe.compare`) writes fig1_v_forecasts, fig2_part_forecasts, fig3_miss_by_part and fig6_band_coverage. Colours: the first five slots of the dataviz reference palette in fixed order (straight blue, flat orange, log aqua, later half yellow, split forecast pink), checked with its validator for a white background (no check fails; four colours below 3:1 contrast, so every plot names the models in text). Plot 1 also shows the split forecast (no band), as it is a forecast of V; plot 2 shows each part's truth range ± 60 mV and gives the value at 13,600 h of a line that leaves it. Tested: one colour per model in every plot, and all eight files written. |
 | Earlier | Scoring only up to 13,600 h. Cut-offs at 1,000, 2,000 and 5,000 h. No neural networks. Chemistry for cross-checks only. Datasets never mixed. Test rules fixed before any forecast (step 6). |
 
 ## Open
@@ -74,7 +75,7 @@ Code that splits the cell voltage into resistance and catalyst parts, removes th
 - Vadi, after step 4d: forecast catalyst + rest as one part, next to resistance (it is stable: 1.1 to 1.4 mV loop to loop in every period). Report the catalyst part on its own from a Tafel line fitted on the mean of the three cycles of each check-up, with a warning about its noise (still 6.8 to 9.6 mV loop to loop after 5,000 h, against 1.4 to 2.2 mV before).
 - Vadi, after the Codex review of steps 3b to 5 (17 Dec): (a) the cold-spell flags are retrospective cleaning, so the alarm in steps 9–11 needs a sensor-failure rule that works in real time; (b) the temperature and three-cycle choices were made after seeing later data, so we describe this dataset as development evidence and use the second dataset (step 15) as the untouched confirmatory test.
 
-## Proposals: plots (after step 8; Vadi chooses, none built yet)
+## Proposals: plots (after step 8; Vadi chose 1, 2, 3 and 6, built in figures/)
 
 All from files that exist in data/processed; matplotlib is already in requirements.txt.
 
@@ -263,4 +264,4 @@ Development evidence (R1): the split pairing and the temperature and three-cycle
 
 ## Next step
 
-Vadi chooses which plots to build (section "Proposals: plots"); then the step 9 plan (alarm, R7), to be approved before any code. Line-by-line explanation postponed (Vadi, 17 Dec): part 4 of step 2, step 3, 3b, step 4, step 5, step 5b, step 7 and step 8.
+The step 9 plan (alarm, R7), to be approved by Vadi before any code. Line-by-line explanation postponed (Vadi, 17 Dec): part 4 of step 2, step 3, 3b, step 4, step 5, step 5b, step 7 and step 8.

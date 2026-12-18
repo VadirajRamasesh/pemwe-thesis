@@ -126,3 +126,6 @@ SCORES_BY_HORIZON_PARQUET = PROCESSED_DIR / "scores_by_horizon.parquet"
 # fitted to V) and which part carries the miss of V.
 COMPARISON_PARQUET = PROCESSED_DIR / "comparison.parquet"
 MISS_BY_PART_PARQUET = PROCESSED_DIR / "miss_by_part.parquet"
+
+# Plots after step 8 (python -m pemwe.plots): PDF and PNG files, kept in git.
+FIGURES_DIR = ROOT / "figures"

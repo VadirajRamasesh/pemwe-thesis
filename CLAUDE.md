@@ -102,7 +102,7 @@ Read this file, DECISIONS.md and TEST_RULES.md (the approved step 6 test rules) 
 - `TEST_RULES.md` the approved step 6 test rules (cut-offs, models, scoring, alarm, look-ahead warning, no-peeking tests, second dataset); steps 7 to 15 follow them.
 - `notes/` handover notes. Read `notes/handover_2026-12-16.md` before step 2.
 - `data/raw_parts/` the raw data file in five pieces (GitHub refuses files over 100 MB); `python -m pemwe.get_data` rebuilds it.
-- `src/pemwe/` the code. `tests/` pytest tests. `data/raw/` input files (not in git). `data/processed/` outputs (not in git).
+- `src/pemwe/` the code. `tests/` pytest tests. `figures/` the plots (PDF and PNG, in git; `python -m pemwe.plots`). `data/raw/` input files (not in git). `data/processed/` outputs (not in git).
 - Note: in exploration the −Im(Z) column was called `ImZ`; in the project it is `neg_ImZ`.
 - `analysis/` read-only scripts behind numbers in DECISIONS.md (Data notes); each says what it prints. Not imported by the code.
 - `exploration/` scripts from the first look at the data, made in a chat before this project. They are untested and for reference only (column names, how the HFR was read). Do not import from them; rebuild each piece properly in its step.
@@ -121,4 +121,5 @@ Read this file, DECISIONS.md and TEST_RULES.md (the approved step 6 test rules) 
 - Steps 7b and 7c, the four forecast models and their forecasts: `python -m pemwe.forecast` (under 1 s; after `python -m pemwe.score`; writes `data/processed/forecast_fits.parquet` and `forecasts.parquet`, the forecasts of V and the parts (step 8a: resistance, catalyst_rest, catalyst_3c) with the 90 % band at every truth check-up after each cut-off, and the split forecast of V (step 8b: part V, model split, no band))
 - Step 7d, the scores: `python -m pemwe.score --forecasts` (under 1 s; after `python -m pemwe.forecast`; writes `data/processed/scores.parquet` and `scores_by_horizon.parquet`)
 - Step 8c, the main comparison and the miss by part: `python -m pemwe.compare` (under 1 s; after `python -m pemwe.score --forecasts`; writes `data/processed/comparison.parquet` and `miss_by_part.parquet`)
+- Plots after step 8: `python -m pemwe.plots` (a few seconds; after `python -m pemwe.compare`; writes `figures/fig1_v_forecasts`, `fig2_part_forecasts`, `fig3_miss_by_part` and `fig6_band_coverage`, each as PDF and PNG; the same colour for each model in every plot, `plots.MODEL_COLOURS`)
 - Run the tests: `python -m pytest` (each full-data test is skipped until the step it checks has been run)
