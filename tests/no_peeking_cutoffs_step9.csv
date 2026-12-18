@@ -1,0 +1,51 @@
+cutoff_h,category,detail,fast
+1201.137689584,inside,"technique 5, loop 22: inside the sweep of cycle 2, step 53",True
+1378.507228908,before,"technique 3, loop 26: final - 1 s",True
+1404.126436956,after,"technique 5, loop 26: final + 1 s",False
+1479.764992040,after,"technique 3, loop 28: final + 1 s",False
+1660.132123436,after,"technique 5, loop 31: final + 1 s",False
+1840.240774122,after,"technique 3, loop 35: final + 1 s",False
+1938.833916232,inside,"technique 3, loop 37: cycle 0 final, cycle 2 not",False
+2345.021463693,special,"event: power maintenance (2,344 h), inside its data gap",False
+2456.786394549,inside,"technique 3, loop 47: cycle 0 final, cycle 2 not",False
+2674.680497460,after,"technique 3, loop 51: final + 1 s",False
+2865.585353551,after,"technique 5, loop 54: final + 1 s",False
+3024.747513824,before,"technique 5, loop 57: final - 1 s",False
+3651.736980936,after,"technique 5, loop 69: final + 1 s",False
+3850.063573688,inside,"technique 5, loop 73: cycle 0 final, cycle 2 not",False
+4208.924129711,before,"technique 5, loop 80: final - 1 s",False
+4309.095661084,after,"technique 5, loop 82: final + 1 s",False
+4384.440705993,after,"technique 3, loop 84: final + 1 s",False
+5160.624973066,after,"technique 3, loop 99: final + 1 s",False
+5213.549357475,after,"technique 3, loop 100: final + 1 s",False
+5264.686082809,after,"technique 3, loop 101: final + 1 s",False
+5414.996130014,after,"technique 3, loop 104: final + 1 s",False
+5717.651441046,after,"technique 3, loop 110: final + 1 s",False
+5724.623048837,special,"event: water supply fail (5,704 h), pending (no gap)",False
+5870.944044888,inside,"technique 3, loop 113: inside the sweep of cycle 2, step 51",False
+6120.351959565,after,"technique 5, loop 117: final + 1 s",True
+6173.354074607,after,"technique 5, loop 118: final + 1 s",False
+7331.872732768,after,"technique 5, loop 140: final + 1 s",False
+7461.072155361,after,"technique 3, loop 143: final + 1 s",False
+7750.176762485,special,"event: scheduled data extraction (7,742 h), pending (no gap)",False
+7800.163080691,before,"technique 5, loop 149: final - 1 s",False
+8458.360283081,special,cold spell 1,False
+8463.060859948,after,"technique 5, loop 162: final + 1 s",False
+8786.317839291,special,cold spell 2,True
+9017.913957972,after,"technique 5, loop 173: final + 1 s",False
+9345.288561378,inside,"technique 3, loop 180: cycle 0 final, cycle 2 not",False
+9615.163835358,special,cold spell 3,False
+10133.894954245,inside,"technique 5, loop 195: cycle 0 final, cycle 2 not",False
+10456.093308151,inside,"technique 5, loop 201: inside the sweep of cycle 2, step 41",False
+11206.691985109,after,"technique 5, loop 215: final + 1 s",False
+11282.110231876,inside,"technique 3, loop 217: cycle 0 final, cycle 2 not",False
+11412.097106429,after,"technique 5, loop 219: final + 1 s",False
+11743.725359487,inside,"technique 3, loop 226: inside the sweep of cycle 1, step 51",False
+11894.234898024,special,"event: PC failure (11,891 h), inside its data gap",True
+11895.198479934,special,"restart after the gap 11891.563 to 11895.198 h, + 1 s",False
+12115.758617222,special,"restart after the gap 12114.747 to 12115.758 h, + 1 s",False
+12140.955755661,after,"technique 3, loop 234: final + 1 s",False
+12905.300932690,before,"technique 3, loop 249: final - 1 s",False
+13152.351428747,special,"event: PC failure (13,145 h), inside its data gap",False
+13387.327976279,after,"technique 5, loop 258: final + 1 s",False
+13565.665715355,after,"technique 3, loop 262: final + 1 s",False
