@@ -22,8 +22,8 @@ restart stub) and 5,058 h (5,057 h documented, its gap not yet 0.5 h long: pendi
 are hindsight and are not compared; the flags as known at the cut-off are, in curves_80 and forecast_input.
 
 Step 7e: wherever the forecast input is compared (1,000, 2,000, 3,024, 5,000 and 13,600 h and the stress cut-offs
-from 76.28 h on), a forecast of V made at that cut-off must use the same rows both ways and give the same fits of
-the four models and the same forecasts and bands.
+from 76.28 h on; and 76.25 h, Codex review of steps 5b to 8, fix 6), a forecast of V made at that cut-off must use
+the same rows both ways and give the same fits of the four models and the same forecasts and bands.
 
 Step 8d: the same for every part (V, resistance, catalyst_rest and catalyst_3c): the same fit rows both ways, the
 same fits of the four models, the same forecasts and bands at FORECAST_TIMES, and the same split forecast of V
@@ -158,6 +158,22 @@ def test_no_peeking_inside_a_check_up(raw, raw_t, full, monkeypatch):
     fin = full_tables[4]
     f = fin[(fin["cutoff_h"] == cut) & (fin["tech"] == 5) & (fin["loop"] == 57)]
     assert sorted(f["cyc"]) == [0, 1] and f[["catalyst_3c", "rest_3c", "available_at_3c"]].isna().all().all()
+
+
+@needs_full
+def test_no_peeking_forecasts_inside_an_eis_sweep(raw, raw_t, full, monkeypatch):
+    """Codex fix 6: steps 4c to 5 and the forecasts at 76.25 h, inside loop 1's 3 A/cm² EIS sweep. Too few loops
+    for any fit then, so this checks the rows and the "no fit" both ways, not fitted numbers."""
+    cut = 76.25
+    monkeypatch.setattr(config, "CUTOFFS_H", [cut])  # steps 4c and 5 then run at this cut-off (and 13,600 h)
+    full_tables = steps_4_to_5(raw, raw_t, *full)
+    cut_raw = raw[raw["t"] < cut]
+    compare_4_to_5(steps_4_to_5(cut_raw, raw_t[raw_t < cut], *steps_2_and_3(cut_raw, raw_t[raw_t < cut])), full_tables, cut)
+    fin = full_tables[4]
+    block = fin[fin["cutoff_h"] == cut]
+    assert len(block) > 0 and (block["available_at"] < cut).all() and block["loop"].nunique() < forecast.MIN_LOOPS
+    fits = forecast.fits_table(fin, score.PARTS, [cut])
+    assert fits["a"].isna().all()  # no model has 5 loops yet
 
 
 def events_at(raw_t, cut):
