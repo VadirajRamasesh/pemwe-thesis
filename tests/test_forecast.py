@@ -17,8 +17,9 @@ def made_up(n_loops=20, value=lambda t: 1.9 + 0.0 * t, noise=0.0, seed=1):
                 t = 10.0 + 50 * loop + 25 * (tech == 5) + cyc
                 v = value(t) + noise * rng.standard_normal()
                 r = 0.36 + 0.5 * noise * rng.standard_normal()
-                rows.append({"cutoff_h": 1000, "tech": tech, "loop": loop, "cyc": cyc, "t": t, "V": v,
-                             "resistance": r, "catalyst_rest": v - 1.18 - r,
+                rows.append({"cutoff_h": 1000, "tech": tech, "loop": loop, "cyc": cyc, "t": t,
+                             "available_at": t + 0.5, "available_at_3c": t + 0.5, "V": v,
+                             "resistance": r, "catalyst_rest": v - 1.18 - r, "catalyst_3c": 0.35,
                              "event_overlap": False, "first_after_event": False})
     return pd.DataFrame(rows)
 
@@ -31,6 +32,32 @@ def test_fit_rows_use_only_their_block_and_no_event_flags():
     other = d.assign(cutoff_h=2000)
     rows = forecast.fit_rows(pd.concat([d, other]), 1000, "V")
     assert len(rows) == len(d) - 3 and set(rows["cutoff_h"]) == {1000}
+
+
+@pytest.mark.parametrize("part", ["V", "resistance", "catalyst_rest", "catalyst_3c"])
+@pytest.mark.parametrize("late", [1000.0, 1500.0, np.nan])
+def test_fit_rows_refuse_a_row_final_at_or_after_the_cut_off(part, late):
+    """Codex fix 1: a row in the block that became final at or after the cut-off (or is not dated) is an error,
+    even with an event flag or no value, whatever the block label says."""
+    d = made_up(n_loops=4)
+    assert len(forecast.fit_rows(d, 1000, part)) == len(d)  # the honest block passes
+    d.loc[5, ["available_at", "event_overlap", part]] = [late, True, np.nan]
+    with pytest.raises(ValueError, match="became final at or after the cut-off"):
+        forecast.fit_rows(d, 1000, part)
+
+
+@pytest.mark.parametrize("late", [1000.0, 1500.0, np.nan])
+def test_fit_rows_refuse_a_late_three_cycle_value(late):
+    """Codex fix 1: for catalyst_3c, a value whose three-cycle fit became final at or after the cut-off (or is not
+    dated) is an error; the other parts do not read available_at_3c, and a row with no catalyst_3c value is fine."""
+    d = made_up(n_loops=4)
+    d.loc[5, "available_at_3c"] = late
+    for part in ["V", "resistance", "catalyst_rest"]:
+        assert len(forecast.fit_rows(d, 1000, part)) == len(d)
+    with pytest.raises(ValueError, match="catalyst_3c values"):
+        forecast.fit_rows(d, 1000, "catalyst_3c")
+    d.loc[5, "catalyst_3c"] = np.nan  # no three-cycle value: nothing to date
+    assert len(forecast.fit_rows(d, 1000, "catalyst_3c")) == len(d) - 1
 
 
 def test_models_recover_known_shapes():

@@ -43,8 +43,20 @@ FIT_FIELDS = ["a", "b", "var_a", "cov_ab", "var_b", "s", "n_rows", "n_checkups",
 
 
 def fit_rows(forecast_input: pd.DataFrame, cutoff_h: float, part: str) -> pd.DataFrame:
-    """The rows a forecast at this cut-off may use (R2): that cut-off's block, no event flag as known then, a value."""
+    """The rows a forecast at this cut-off may use (R2): that cut-off's block, no event flag as known then, a value.
+    It checks the block itself, whatever its label says (Codex review of steps 5b to 8, fix 1): an error if a row
+    became final at or after the cut-off (available_at), or, for catalyst_3c, if a row with a value has its
+    three-cycle values final at or after the cut-off or not dated (available_at_3c). Such a row means step 5 is
+    broken; dropping it would hide that."""
     d = forecast_input[forecast_input["cutoff_h"] == cutoff_h]
+    late = ~(d["available_at"] < cutoff_h)  # also catches a missing available_at
+    if late.any():
+        raise ValueError(f"{int(late.sum())} rows of the {cutoff_h} h block became final at or after the cut-off")
+    if part == "catalyst_3c":
+        late_3c = np.isfinite(d[part]) & ~(d["available_at_3c"] < cutoff_h)
+        if late_3c.any():
+            raise ValueError(f"{int(late_3c.sum())} catalyst_3c values of the {cutoff_h} h block became final at or "
+                             "after the cut-off, or have no available_at_3c")
     d = d[~d["event_overlap"] & ~d["first_after_event"]]
     return d[np.isfinite(d[part])]
 
