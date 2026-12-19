@@ -14,7 +14,8 @@ Run it with:  python -m pemwe.score              (7a, before python -m pemwe.for
 Values in V, as in forecast_input; printouts in mV.
 
 7d reads truth.parquet and forecasts.parquet (step 7c) and scores every forecast against the used truth check-ups
-it was made for (R6; error = forecast - truth, in mV):
+it was made for (R6; error = forecast - truth, in mV). It stops with an error if a used truth check-up became
+available at or after 13,600 h (Codex review of steps 5b to 8, fix 2).
 - scores.parquet, one row per cut-off, part and model (step 8a: V, resistance, catalyst_rest and catalyst_3c, the
   last always with its noise warning in the column note; TEST_RULES.md, R3): n, bias (mean error), MAE, RMSE; end miss (mean error over
   the check-ups with t from 12,600 to 13,600 h); band coverage (share of check-ups inside the band) and mean band
@@ -56,11 +57,23 @@ def truth_table(forecast_input: pd.DataFrame, curves: pd.DataFrame) -> pd.DataFr
     return out
 
 
+def used_truth(truth: pd.DataFrame) -> pd.DataFrame:
+    """The used truth check-ups. The scorer checks them itself (Codex review of steps 5b to 8, fix 2): an error if
+    one became available at or after 13,600 h (available_at, the latest of its three curves; also if missing)."""
+    d = truth[truth["use"]]
+    late = ~(d["available_at"] < config.T_CLEAN_MAX_H)
+    if late.any():
+        raise ValueError(f"{int(late.sum())} used truth check-ups became available at or after "
+                         f"{config.T_CLEAN_MAX_H:,.0f} h")
+    return d
+
+
 def noise_floor(truth: pd.DataFrame, part: str, from_h: float = 0.0) -> float:
     """The scatter of the truth check-ups (R6): standard deviation of the differences between consecutive loops,
     divided by sqrt(2), since each difference carries the noise of two check-ups. Only used check-ups not used in
     a fit at from_h (available_at_first at or after it), and only pairs of loops k and k + 1 that are both used."""
-    d = truth[truth["use"] & (truth["available_at_first"] >= from_h)].dropna(subset=[part])
+    d = used_truth(truth)
+    d = d[d["available_at_first"] >= from_h].dropna(subset=[part])
     d = d.set_index("loop")[part].sort_index()
     diff = d.diff()[d.index.to_series().diff() == 1]
     return float(diff.std(ddof=1) / np.sqrt(2)) if len(diff) > 1 else np.nan
@@ -69,7 +82,7 @@ def noise_floor(truth: pd.DataFrame, part: str, from_h: float = 0.0) -> float:
 def errors(forecasts: pd.DataFrame, truth: pd.DataFrame, part: str) -> pd.DataFrame:
     """The forecasts of one part next to the used truth check-ups they were made for: error = forecast - truth (V),
     and whether the truth lies outside the band."""
-    tr = truth.loc[truth["use"], CHECKUP + ["t", part]].rename(columns={"t": "t_truth", part: "truth"})
+    tr = used_truth(truth)[CHECKUP + ["t", part]].rename(columns={"t": "t_truth", part: "truth"})
     d = forecasts[(forecasts["part"] == part) & forecasts["forecast"].notna()]
     d = d.merge(tr, on=CHECKUP, how="inner", validate="many_to_one")
     if not np.allclose(d["t"], d["t_truth"]):

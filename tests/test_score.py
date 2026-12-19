@@ -52,6 +52,7 @@ def test_noise_floor():
         "V": [0.0, 0.001, 0.0, 0.001, 0.0, 0.5, 0.9],  # loops 5 and 7 are not neighbours; loop 8 is not used
         "use": [True, True, True, True, True, True, False],
         "available_at_first": [50.0, 100, 150, 200, 250, 350, 400],
+        "available_at": [52.0, 102, 152, 202, 252, 352, 402],
     })
     # differences +1, -1, +1, -1 mV: standard deviation sqrt(4/3) mV, divided by sqrt(2)
     assert score.noise_floor(truth, "V") == pytest.approx(0.001 * np.sqrt(4 / 3) / np.sqrt(2))
@@ -65,7 +66,7 @@ def made_up_scoring():
     """Used truth check-ups of loops 1 to 8 (loop 3 not used) and one model's forecasts at them."""
     t = [1100.0, 1900.0, 2500.0, 3100.0, 12_000.0, 12_700.0, 13_000.0, 13_500.0]
     truth = pd.DataFrame({"tech": 5, "loop": range(1, 9), "t": t, "available_at_first": [x + 1 for x in t],
-                          "use": [True, True, False, True, True, True, True, True],
+                          "available_at": [x + 3 for x in t], "use": [True, True, False, True, True, True, True, True],
                           "V": [1.900, 1.901, 1.902, 1.903, 1.950, 1.960, 1.970, 1.980]})
     fc = np.array([1.901, 1.899, 1.902, 1.903, 1.940, 1.940, 1.940, 1.940])  # errors +1, -2, (0), 0, -10, -20, -30, -40 mV
     forecasts = pd.DataFrame({"cutoff_h": 1000, "part": "V", "model": "straight", "tech": 5, "loop": range(1, 9),
@@ -81,6 +82,21 @@ def test_errors_use_only_used_check_ups():
     assert err["outside"].tolist() == [False, False, False, True, True, True, True]  # band +-5 mV
     with pytest.raises(ValueError, match="time"):
         score.errors(forecasts.assign(t=forecasts["t"] + 1), truth, "V")
+
+
+@pytest.mark.parametrize("late", [13_600.0, 13_700.0, np.nan])
+def test_the_scorer_refuses_truth_available_at_or_after_13600_h(late):
+    """Codex fix 2: a used truth check-up that became available at or after 13,600 h (or is not dated) is an error
+    in the scores and in the noise floor; one that is not used is fine."""
+    truth, forecasts = made_up_scoring()
+    bad = truth.copy()
+    bad.loc[7, "available_at"] = late  # loop 8, used
+    with pytest.raises(ValueError, match="13,600 h"):
+        score.errors(forecasts, bad, "V")
+    with pytest.raises(ValueError, match="13,600 h"):
+        score.noise_floor(bad, "V")
+    bad.loc[7, "use"] = False
+    assert len(score.errors(forecasts, bad, "V")) == 6
 
 
 def test_useful_until():
