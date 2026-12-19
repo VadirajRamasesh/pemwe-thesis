@@ -37,6 +37,7 @@ def test_truth_table_means_three_cycles_of_technique_5():
     assert truth.loc[1, "available_at_first"] == pytest.approx(75.5) and truth.loc[1, "available_at"] == pytest.approx(77.5)
     assert truth["use"].to_dict() == {1: True, 2: False, 3: False}  # loop 2: T_unreliable; loop 3: only two curves
     assert bool(truth.loc[2, "T_unreliable"]) and truth.loc[3, "n_curves"] == 2
+    assert (truth["catalyst_3c_note"] == score.CATALYST_3C_WARNING).all()  # Codex fix 7
 
 
 def test_truth_table_refuses_a_curve_missing_from_curves():
@@ -155,9 +156,12 @@ def test_catalyst_3c_scores_carry_the_noise_warning():
     truth["catalyst_3c"] = truth["V"]
     both = pd.concat([forecasts, forecasts.assign(part="catalyst_3c")], ignore_index=True)
     err = pd.concat([score.errors(both, truth, p) for p in ["V", "catalyst_3c"]], ignore_index=True)
-    scores = score.score_tables(err, truth)[0]
+    scores, by_h, _ = score.score_tables(err, truth)
     notes = scores.set_index("part")["note"]
     assert notes["V"] == "" and notes["catalyst_3c"] == score.CATALYST_3C_WARNING
+    by_part = by_h.groupby("part")["note"].agg(set)  # Codex fix 7: the horizon rows carry it too
+    assert by_part["V"] == {""} and by_part["catalyst_3c"] == {score.CATALYST_3C_WARNING}
+    assert score.catalyst_3c_note(["V", "catalyst_3c", "resistance"]) == ["", score.CATALYST_3C_WARNING, ""]
     assert "4,640 h" in score.CATALYST_3C_WARNING and "6.8 to 9.6 mV" in score.CATALYST_3C_WARNING
 
 
@@ -246,3 +250,18 @@ def test_full_scores_of_the_parts(full_truth):
         added = s.loc[("resistance", "later_half"), col].to_numpy() + s.loc[("catalyst_rest", "log"), col].to_numpy()
         got = (d if col == "bias_mV" else s).loc[("V", "split"), col].to_numpy()
         assert got == pytest.approx(added, abs=1e-9)
+
+
+def test_full_outputs_carry_the_catalyst_3c_warning():
+    """Codex fix 7: every written step 7 and 8 output that shows catalyst_3c carries its noise warning (R3)."""
+    files = [config.TRUTH_PARQUET, config.FORECAST_FITS_PARQUET, config.FORECASTS_PARQUET, config.SCORES_PARQUET,
+             config.SCORES_BY_HORIZON_PARQUET]
+    if not all(f.exists() for f in files):
+        pytest.skip("run the pipeline up to `python -m pemwe.score --forecasts` first")
+    truth = pd.read_parquet(config.TRUTH_PARQUET)
+    assert "catalyst_3c" in truth and (truth["catalyst_3c_note"] == score.CATALYST_3C_WARNING).all()
+    for f in files[1:]:
+        d = pd.read_parquet(f)
+        is_3c = d["part"] == "catalyst_3c"
+        assert is_3c.any() and (d.loc[is_3c, "note"] == score.CATALYST_3C_WARNING).all(), f.name
+        assert not d.loc[~is_3c, "note"].str.contains("catalyst part on its own").any(), f.name

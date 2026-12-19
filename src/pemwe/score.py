@@ -11,6 +11,7 @@ Run it with:  python -m pemwe.score              (7a, before python -m pemwe.for
   of the three. A check-up is "not used in the fit" at a cut-off if available_at_first is at or after it.
 - use = False if the check-up does not have all three curves, or if any of its curves has a final (hindsight)
   flag in curves.parquet: event_overlap, first_after_event or T_unreliable. Low R² stays (Vadi, step 4: flag only).
+- catalyst_3c_note: the noise warning of the catalyst_3c column (R3), on every row.
 Values in V, as in forecast_input; printouts in mV.
 
 7d reads truth.parquet and forecasts.parquet (step 7c) and scores every forecast against the used truth check-ups
@@ -21,7 +22,8 @@ available at or after 13,600 h (Codex review of steps 5b to 8, fix 2).
   the check-ups with t from 12,600 to 13,600 h); band coverage (share of check-ups inside the band) and mean band
   width (high - low); useful until (t of the first of three used check-ups in a row outside the band; empty if
   that never happens); the noise floor of that part from the cut-off on.
-- scores_by_horizon.parquet: n, bias, MAE and RMSE per 1,000 h after the cut-off (by the check-up's mean t).
+- scores_by_horizon.parquet: n, bias, MAE and RMSE per 1,000 h after the cut-off (by the check-up's mean t), with
+  the same note.
 - The split forecast (step 8b) is scored by MAE and end miss only (R6): in scores.parquet its bias and RMSE are
   empty, with a note; its bias, RMSE and per-1,000 h rows are in split_diagnostics.parquet, each row labelled
   "diagnostic, not a score (R6)" (Codex review of steps 5b to 8, fix 5).
@@ -49,6 +51,12 @@ DIAGNOSTIC_COLUMNS = ["cutoff_h", "part", "model", "kind", "from_h", "to_h", "n"
 HORIZON_BIN_H = 1_000.0
 
 
+def catalyst_3c_note(parts) -> list:
+    """The R3 noise warning for each catalyst_3c row, empty for the other parts (Codex review of steps 5b to 8,
+    fix 7: the warning goes with every output that shows catalyst_3c)."""
+    return [CATALYST_3C_WARNING if p == "catalyst_3c" else "" for p in parts]
+
+
 def truth_table(forecast_input: pd.DataFrame, curves: pd.DataFrame) -> pd.DataFrame:
     """One row per technique 5 check-up of the 13,600 h block: the mean of its curves, and whether it is used."""
     d = forecast_input[(forecast_input["cutoff_h"] == config.T_CLEAN_MAX_H) & (forecast_input["tech"] == 5)]
@@ -62,6 +70,7 @@ def truth_table(forecast_input: pd.DataFrame, curves: pd.DataFrame) -> pd.DataFr
         **{f: (f, lambda s: bool(s.astype(bool).any())) for f in FLAGS},
     ).reset_index()
     out["use"] = (out["n_curves"] == 3) & ~out[FLAGS].any(axis=1)
+    out["catalyst_3c_note"] = CATALYST_3C_WARNING  # R3 (fix 7): the catalyst_3c column is noisy
     return out
 
 
@@ -134,7 +143,8 @@ def score_tables(err: pd.DataFrame, truth: pd.DataFrame) -> tuple[pd.DataFrame, 
         h = (g["t"] - cutoff_h) // HORIZON_BIN_H * HORIZON_BIN_H
         for start, gh in g.groupby(h):
             by_h.append({"cutoff_h": cutoff_h, "part": part, "model": model, "from_h": start,
-                         "to_h": start + HORIZON_BIN_H, **_errors_mv(gh["error"])})
+                         "to_h": start + HORIZON_BIN_H, **_errors_mv(gh["error"]),
+                         "note": CATALYST_3C_WARNING if part == "catalyst_3c" else ""})
     return split_off_diagnostics(pd.DataFrame(rows), pd.DataFrame(by_h))
 
 
@@ -171,7 +181,8 @@ def main_scores() -> None:
         mae = by_h[by_h["part"] == part].pivot_table(index=["cutoff_h", "model"], columns="from_h", values="mae_mV",
                                                     sort=False)
         mae.columns = [f"{int(c):,}-" for c in mae.columns]
-        print(f"MAE of {part} (mV) per 1,000 h after the cut-off (column = hours after the cut-off):")
+        print(f"MAE of {part} (mV) per 1,000 h after the cut-off (column = hours after the cut-off):"
+              + (f"\n  WARNING: {CATALYST_3C_WARNING}" if part == "catalyst_3c" else ""))
         print(mae.round(1).to_string())
     if len(diagnostics):
         print("Split forecast of V: DIAGNOSTICS, NOT SCORES (R6 scores it by MAE and end miss only), mV:")
@@ -214,6 +225,7 @@ def main_truth() -> None:
     print("Noise floor (mV): scatter of the used truth check-ups from each cut-off on "
           "(loop-to-loop differences / sqrt 2):")
     print(pd.DataFrame(rows).round(2).to_string(index=False))
+    print(f"  WARNING (catalyst_3c): {CATALYST_3C_WARNING}")
     print(f"Saved: {config.TRUTH_PARQUET}")
 
 

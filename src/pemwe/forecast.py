@@ -8,6 +8,7 @@ parts (step 8a: resistance, catalyst_rest and catalyst_3c; TEST_RULES.md, R3):
 - forecasts.parquet: each model's forecast, se(t) and 90 % band (low, high) at every truth check-up not used in
   the fit (available_at_first at or after the cut-off; Vadi, step 7 Q4), at the check-up's mean t (Q3). The truth
   table gives only the times; its values are not read here (scoring is step 7d).
+- In both, note = the noise warning (R3) on the catalyst_3c rows, empty on the others.
 
 - Fit rows (R2): the forecast_input rows of that cut-off only, without the curves flagged event_overlap or
   first_after_event as known at the cut-off; low R² stays.
@@ -172,6 +173,7 @@ def main() -> None:
     truth = pd.read_parquet(config.TRUTH_PARQUET, columns=["tech", "loop", "t", "available_at_first"])
     fits, forecasts = forecasts_table(forecast_input, truth, score.PARTS, config.CUTOFFS_H)
     forecasts = pd.concat([forecasts, split_forecast(forecasts)], ignore_index=True)  # step 8b
+    fits["note"], forecasts["note"] = score.catalyst_3c_note(fits["part"]), score.catalyst_3c_note(forecasts["part"])
     fits.to_parquet(config.FORECAST_FITS_PARQUET, index=False)
     forecasts.to_parquet(config.FORECASTS_PARQUET, index=False)
     for part in score.PARTS:
