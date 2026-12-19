@@ -179,13 +179,18 @@ def to_80(curves: pd.DataFrame, slopes: pd.DataFrame, cutoff_h: float) -> pd.Dat
     return out.reset_index(drop=True)
 
 
-def build(readings: pd.DataFrame, curves: pd.DataFrame, flags_at: pd.DataFrame):
-    """curves_t, the slope table and curves_80 for every cut-off (config.CUTOFFS_H and the clean-window end).
+def build(readings: pd.DataFrame, curves: pd.DataFrame, flags_at: pd.DataFrame, cutoffs=None):
+    """curves_t, the slope table and curves_80 for every cut-off: by default config.CUTOFFS_H and the clean-window
+    end, or any list (step 9b).
 
     flags_at: the event flags as known at each cut-off (step 5b); the slope fits use them and curves_80 carries them.
+    It must hold every cut-off: without its snapshot a cut-off's curves would silently count as unflagged.
     """
+    cutoffs = flags.cutoff_list(cutoffs)
+    missing = sorted(set(cutoffs) - set(flags_at["cutoff_h"]))
+    if missing:
+        raise ValueError(f"no event flags as known at the cut-offs {missing}: build them with the same list")
     curves_t = add_split_t(curves, readings)
-    cutoffs = config.CUTOFFS_H + [config.T_CLEAN_MAX_H]
     slopes = slopes_table(curves_t, cutoffs, flags_at)
     curves_80 = pd.concat([to_80(curves_t, slopes, cut) for cut in cutoffs], ignore_index=True)
     curves_80 = curves_80.merge(flags_at, on=["cutoff_h"] + CURVE, how="left", validate="one_to_one")

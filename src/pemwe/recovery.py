@@ -91,7 +91,8 @@ def recovered(parts: pd.DataFrame, r_hat: pd.DataFrame) -> pd.DataFrame:
 
 
 def build(curves_t: pd.DataFrame, curves_80: pd.DataFrame, split_3c: pd.DataFrame):
-    """The r_hat table and the forecast input, for every cut-off in curves_80."""
+    """The r_hat table and the forecast input, for every cut-off in curves_80 (whatever list steps 4b and 4c were
+    built for; step 9b). Each cut-off is built on its own, so adding cut-offs never changes another's rows."""
     tables, inputs = [], []
     for cut in sorted(curves_80["cutoff_h"].unique()):
         parts = parts_at(curves_t, curves_80, split_3c, cut)

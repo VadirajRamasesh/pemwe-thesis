@@ -159,9 +159,16 @@ def window_counts(raw_t: pd.Series, readings: pd.DataFrame, curves: pd.DataFrame
     return table
 
 
-def build_curves(raw_t, checkup_raw: pd.DataFrame, readings: pd.DataFrame, splits: pd.DataFrame):
+def cutoff_list(cutoffs=None) -> list:
+    """The cut-offs to build for: by default config.CUTOFFS_H and the clean-window end (read when called); any list
+    otherwise (step 9b: the alarm's decision times). Sorted, without repeats, so the order given never matters."""
+    cutoffs = config.CUTOFFS_H + [config.T_CLEAN_MAX_H] if cutoffs is None else list(cutoffs)
+    return sorted(set(cutoffs))  # values kept as given (the four forecast cut-offs are whole hours)
+
+
+def build_curves(raw_t, checkup_raw: pd.DataFrame, readings: pd.DataFrame, splits: pd.DataFrame, cutoffs=None):
     """The curve table (splits plus t_start, clean and all flags), the event table, and the event flags as known
-    at each cut-off (config.CUTOFFS_H and the clean-window end; step 5b).
+    at each cut-off (step 5b): by default config.CUTOFFS_H and the clean-window end, or any list (step 9b).
 
     raw_t: time of every raw row (for the data gaps); checkup_raw: the raw check-up rows (for t_start).
     """
@@ -173,8 +180,7 @@ def build_curves(raw_t, checkup_raw: pd.DataFrame, readings: pd.DataFrame, split
     curves = flag_curves(curves, events)
     curves = flag_temperature(curves, readings)
     curves = flag_fit_quality(curves)
-    snapshots = pd.concat([flags_at(curves, raw_t, cut) for cut in config.CUTOFFS_H + [config.T_CLEAN_MAX_H]],
-                          ignore_index=True)
+    snapshots = pd.concat([flags_at(curves, raw_t, cut) for cut in cutoff_list(cutoffs)], ignore_index=True)
     return curves, events, snapshots
 
 
