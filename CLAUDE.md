@@ -61,7 +61,7 @@ Read this file, DECISIONS.md and TEST_RULES.md (the approved step 6 test rules) 
 - 3 A/cm², technique 3, cycle 2: loop 0 (about 26 h) 1.9243 V, HFR 122.7 mΩ·cm²; loop 1 (about 76 h) 1.9194 V, HFR 120.3 mΩ·cm².
 - Voltage reading = mean of the last 10 s of each 30 s hold. HFR = first point where −Im(Z) crosses zero going from high to low frequency, linearly interpolated, × 4 cm².
 - Voltage split at about 75 h, 3 A/cm²: 1.919 = 1.180 (fixed) + 0.361 (resistance) + 0.361 (catalyst) + 0.018 V (bubbles and rest). At 13,462 h: 2.000 = 1.180 + 0.391 + 0.414 + 0.015 V.
-- HFR fell from 122.7 to about 115 mΩ·cm² by about 1,500 h, stayed flat to about 4,500 h, then rose to about 130.6 by 13,751 h.
+- HFR fell from 122.7 to about 115 mΩ·cm² by about 1,500 h and crept up only slightly, to about 116.7, by 5,057 h. At the 5,057 h data extraction (gap 5,057.9 to 5,058.6 h) it stepped up by about 2 mΩ·cm², together with a jump of about +3 K in the block temperature, then kept rising to about 130.6 by 13,751 h.
 - Recovery check (15 Dec 2026): technique 5 minus technique 3, same loop and cycle, 3 A/cm², t < 13,600 h: median −2.9 mV, lower in 247 of 258 loops; resistance part about −0.8 mV; median temperature difference 0.04 K.
 - Noise: standard deviation about 1.8 mV.
 - Curves available (technique 3, cycle 2) before 1,000 / 2,000 / 5,000 / 13,600 h: 19 / 39 / 96 / 261.

@@ -13,7 +13,7 @@ Vadi's note (b), word for word: "the temperature and three-cycle choices were ma
   - the cold-spell windows (step 4b);
   - the three-cycle catalyst part (step 4d, noise after about 4,640 h);
   - the recovery rules (step 5);
-  - these rules themselves, written knowing that the HFR rises and the catalyst part turns noisy after about 4,500 h.
+  - these rules themselves, written knowing that the catalyst part turns noisy after about 4,500 h and that the HFR steps up at the 5,057 h extraction and rises after it.
   - the pairing in the split forecast of R6 (resistance from the later-half line, catalyst + rest from the levelling-off curve), chosen knowing this dataset's shapes. Here it is development evidence; the second dataset tests it blind.
 - So the no-peeking tests prove that the code uses no later data. They do not prove that the choices were made blind.
 - All results on this dataset are reported as development evidence. The confirmatory test is the second dataset (R12).
@@ -248,6 +248,10 @@ After Vadi's approval, a rule changes only with a DECISIONS.md row: the date, th
 Change log:
 
 - 18 Dec 2026 (Vadi; no score seen yet): R6's main comparison, "V from the parts against the step 7 baseline", is replaced by the split forecast, because for each of the four models V from the parts equals that model fitted to V (zero by construction). R1 records that the pairing was chosen knowing this dataset's shapes. "Which part carries the miss" and the per-part alarm comparison (R7) stay as they were.
+- 19 Dec 2026 (Vadi; a wording fix that changes no rule): R1's line on what these rules were written knowing now says that the HFR steps up at the 5,057 h extraction and rises after it, instead of "the HFR rises after about 4,500 h" (Data notes, step 9: the steps at documented events). R7's sentence on the reference change times is left as it is.
+- 19 Dec 2026 (Vadi, option C; no alarm score seen yet; prompted by the data check in DECISIONS.md, Data notes, step 9): R7's reference change times are fitted twice for each part, and the alarm is scored against both, side by side: (a) as in R7, a continuous broken line with up to three pieces (BIC); (b) the same, plus a level shift at documented events in the clean window (a jump of the line at the event's time, slopes unchanged), added one event at a time while BIC falls. Both use the same bootstrap for their confidence intervals and are fixed before the alarm runs. Reason: a continuous line cannot jump, so a step at an event (the HFR step at the 5,057 h extraction) pulls a break to the event, and detection delays would then be measured from the extraction.
+- 19 Dec 2026 (Vadi, option D; no alarm score seen yet): an alarm whose estimated start (R7: the last check-up where its sum was 0) lies at a documented event, that is between the last usable check-up before the event and the first usable check-up after it, is labelled "possible setup change at <event>" next to the part it names. Only events known when the alarm fires count (the event flags as known then, step 5b). The alarm still counts in every score; how many alarms carry the label is reported.
+- 19 Dec 2026 (Vadi, step 9 plan Q5, changed after the data check): R7's resistance results are also shown against 5,058 h (the HFR step at the 5,057 h extraction), besides 3,400 h and 4,500 h; this replaces the 5,500 h of the step 9 plan. The R7 text is left as it is.
 
 ## Decisions for Vadi
 
