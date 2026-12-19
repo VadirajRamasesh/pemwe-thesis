@@ -28,6 +28,11 @@ the four models and the same forecasts and bands.
 Step 8d: the same for every part (V, resistance, catalyst_rest and catalyst_3c): the same fit rows both ways, the
 same fits of the four models, the same forecasts and bands at FORECAST_TIMES, and the same split forecast of V
 (R6: 1.18 V + later-half resistance + ln(t) catalyst_rest).
+
+Codex review of steps 5b to 8, fix 3: planted leaks on made-up data, run every time (no full data needed). A
+fit that uses rows from after the cut-off, or values corrected with hindsight, planted in V only or in one part
+only, must make the forecast comparison fail; the honest fit must pass on the same data; and a row final at or
+after the cut-off inside the cut-off block must stop the forecast.
 """
 import numpy as np
 import pandas as pd
@@ -189,3 +194,70 @@ def test_loop1_split_waits_for_its_eis(full):
     s = full[1]
     r = s[(s["tech"] == 3) & (s["cyc"] == 2) & (s["loop"] == 1)].iloc[0]
     assert r["t"] < 76.25 <= r["available_at"]
+
+
+# ---------- Codex review of steps 5b to 8, fix 3: planted leaks that must be caught (made-up data, run every time)
+
+def made_up_inputs(cut=1000.0):
+    """forecast_input-like blocks for the forecast comparison, as a run on data before the cut-off (got) and on all
+    data (full) would give them: loops 0 to 59, one every 50 h. Both have the cut-off block (rows final before
+    it). The 13,600 h block holds, in the full data, every row and values corrected with hindsight (+1 mV in each
+    part, +2 mV in V, as slopes from all data would move them); in the cut run, only the rows before the cut-off,
+    without that correction."""
+    rng = np.random.default_rng(7)
+    rows = []
+    for loop in range(60):
+        for tech in (3, 5):
+            for cyc in (0, 1, 2):
+                t = 10.0 + 50 * loop + 25 * (tech == 5) + cyc
+                r = 0.36 + 1e-5 * t + 0.001 * rng.standard_normal()
+                c = 0.36 + 1e-5 * t + 0.001 * rng.standard_normal()
+                rows.append({"tech": tech, "loop": loop, "cyc": cyc, "t": t, "available_at": t + 0.5,
+                             "available_at_3c": t - cyc + 2.5, "V": 1.18 + r + c, "resistance": r,
+                             "catalyst_rest": c, "catalyst_3c": c - 0.01, "event_overlap": False,
+                             "first_after_event": False})
+    d = pd.DataFrame(rows)
+    before = d[d["available_at_3c"] < cut]  # whole check-ups only, so every catalyst_3c value is final
+    hindsight = d.assign(V=d["V"] + 0.002, **{p: d[p] + 0.001 for p in ["resistance", "catalyst_rest", "catalyst_3c"]})
+    got = pd.concat([before.assign(cutoff_h=cut), before.assign(cutoff_h=config.T_CLEAN_MAX_H)], ignore_index=True)
+    full = pd.concat([before.assign(cutoff_h=cut), hindsight.assign(cutoff_h=config.T_CLEAN_MAX_H)], ignore_index=True)
+    return got, full
+
+
+def leaky_fit_rows(kind, leaky_parts):
+    """fit_rows with a planted leak for some parts: 'future' takes the 13,600 h block's rows up to 1,000 h after
+    the cut-off; 'hindsight' takes its rows final before the cut-off (the same rows) with their hindsight values."""
+    honest = forecast.fit_rows
+
+    def fit_rows(forecast_input, cutoff_h, part):
+        if part not in leaky_parts:
+            return honest(forecast_input, cutoff_h, part)
+        d = forecast_input[forecast_input["cutoff_h"] == config.T_CLEAN_MAX_H]
+        d = d[d["t"] < cutoff_h + 1000] if kind == "future" else d[d["available_at"] < cutoff_h]
+        d = d[~d["event_overlap"] & ~d["first_after_event"]]
+        return d[np.isfinite(d[part])]
+    return fit_rows
+
+
+def test_honest_forecasts_pass_the_made_up_comparison():
+    got, full = made_up_inputs()
+    compare_forecasts(got, full, 1000.0)
+
+
+@pytest.mark.parametrize("kind", ["future", "hindsight"])
+@pytest.mark.parametrize("leaky_parts", [["V"], ["resistance"], ["catalyst_rest"], ["catalyst_3c"]])
+def test_a_planted_leak_is_caught(monkeypatch, kind, leaky_parts):
+    """A leak in V only, or in one part only (the case the step 7e test missed), must make the forecast comparison
+    fail, whether it uses rows from after the cut-off or values corrected with hindsight."""
+    got, full = made_up_inputs()
+    monkeypatch.setattr(forecast, "fit_rows", leaky_fit_rows(kind, leaky_parts))
+    with pytest.raises(AssertionError):
+        compare_forecasts(got, full, 1000.0)
+
+
+def test_a_planted_future_row_in_the_block_is_refused():
+    """A row final at or after the cut-off inside the cut-off block (a broken step 5) stops the forecast (fix 1)."""
+    got, full = made_up_inputs()
+    late = full[full["cutoff_h"] == config.T_CLEAN_MAX_H].iloc[[-1]].assign(cutoff_h=1000.0)
+    with pytest.raises(ValueError, match="became final at or after the cut-off"):
+        compare_forecasts(pd.concat([got, late], ignore_index=True), full, 1000.0)
