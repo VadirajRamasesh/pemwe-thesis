@@ -22,6 +22,9 @@ available at or after 13,600 h (Codex review of steps 5b to 8, fix 2).
   width (high - low); useful until (t of the first of three used check-ups in a row outside the band; empty if
   that never happens); the noise floor of that part from the cut-off on.
 - scores_by_horizon.parquet: n, bias, MAE and RMSE per 1,000 h after the cut-off (by the check-up's mean t).
+- The split forecast (step 8b) is scored by MAE and end miss only (R6): in scores.parquet its bias and RMSE are
+  empty, with a note; its bias, RMSE and per-1,000 h rows are in split_diagnostics.parquet, each row labelled
+  "diagnostic, not a score (R6)" (Codex review of steps 5b to 8, fix 5).
 """
 import argparse
 import sys
@@ -38,6 +41,11 @@ FLAGS = ["event_overlap", "first_after_event", "T_unreliable"]  # R6: final flag
 CATALYST_3C_WARNING = ("catalyst part on its own: noisy after about 4,640 h, loop to loop 6.8 to 9.6 mV, "
                        "against 1.4 to 2.2 mV before")  # TEST_RULES.md, R3 (Vadi's proposal after step 4d)
 END_FROM_H = 12_600.0  # R6: the end miss is the mean error over the last 1,000 h of the clean window
+SPLIT_MODEL = "split"  # step 8b: R6 scores the split forecast by MAE and end miss only
+SPLIT_NOTE = ("R6: scored by MAE and end miss only; its bias, RMSE and per-1,000 h errors are diagnostics "
+              "(split_diagnostics.parquet)")
+DIAGNOSTIC_NOTE = "diagnostic, not a score (R6)"
+DIAGNOSTIC_COLUMNS = ["cutoff_h", "part", "model", "kind", "from_h", "to_h", "n", "bias_mV", "mae_mV", "rmse_mV"]
 HORIZON_BIN_H = 1_000.0
 
 
@@ -106,8 +114,9 @@ def _errors_mv(e: pd.Series) -> dict:
     return {"n": len(e), "bias_mV": e.mean(), "mae_mV": e.abs().mean(), "rmse_mV": float(np.sqrt((e ** 2).mean()))}
 
 
-def score_tables(err: pd.DataFrame, truth: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """R6 scores 1 to 5 for every cut-off, part and model (err from errors(), any number of parts)."""
+def score_tables(err: pd.DataFrame, truth: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    """R6 scores 1 to 5 for every cut-off, part and model (err from errors(), any number of parts), the scores per
+    1,000 h, and the split forecast's diagnostics (its bias, RMSE and per-1,000 h rows, which R6 does not score)."""
     rows, by_h = [], []
     for (cutoff_h, part, model), g in err.groupby(["cutoff_h", "part", "model"], sort=False):
         end = g[(g["t"] >= END_FROM_H) & (g["t"] < config.T_CLEAN_MAX_H)]
@@ -126,7 +135,21 @@ def score_tables(err: pd.DataFrame, truth: pd.DataFrame) -> tuple[pd.DataFrame, 
         for start, gh in g.groupby(h):
             by_h.append({"cutoff_h": cutoff_h, "part": part, "model": model, "from_h": start,
                          "to_h": start + HORIZON_BIN_H, **_errors_mv(gh["error"])})
-    return pd.DataFrame(rows), pd.DataFrame(by_h)
+    return split_off_diagnostics(pd.DataFrame(rows), pd.DataFrame(by_h))
+
+
+def split_off_diagnostics(scores: pd.DataFrame, by_h: pd.DataFrame):
+    """Move the split forecast's bias, RMSE and per-1,000 h rows out of the scores into the diagnostics (R6)."""
+    if scores.empty:
+        return scores, by_h, pd.DataFrame(columns=DIAGNOSTIC_COLUMNS + ["note"])
+    is_split = scores["model"] == SPLIT_MODEL
+    overall = scores.loc[is_split, ["cutoff_h", "part", "model", "n", "bias_mV", "rmse_mV"]].assign(kind="overall")
+    per_h = by_h[by_h["model"] == SPLIT_MODEL].assign(kind="per_1000_h")
+    diagnostics = pd.concat([overall, per_h], ignore_index=True).reindex(columns=DIAGNOSTIC_COLUMNS)
+    scores = scores.copy()
+    scores.loc[is_split, ["bias_mV", "rmse_mV"]] = np.nan
+    scores.loc[is_split, "note"] = SPLIT_NOTE
+    return scores, by_h[by_h["model"] != SPLIT_MODEL].reset_index(drop=True), diagnostics.assign(note=DIAGNOSTIC_NOTE)
 
 
 def main_scores() -> None:
@@ -134,9 +157,10 @@ def main_scores() -> None:
     truth = pd.read_parquet(config.TRUTH_PARQUET)
     forecasts = pd.read_parquet(config.FORECASTS_PARQUET)
     err = pd.concat([errors(forecasts, truth, part) for part in forecasts["part"].unique()], ignore_index=True)
-    scores, by_h = score_tables(err, truth)
+    scores, by_h, diagnostics = score_tables(err, truth)
     scores.to_parquet(config.SCORES_PARQUET, index=False)
     by_h.to_parquet(config.SCORES_BY_HORIZON_PARQUET, index=False)
+    diagnostics.to_parquet(config.SPLIT_DIAGNOSTICS_PARQUET, index=False)
 
     for part in scores["part"].unique():
         show = scores[scores["part"] == part].drop(columns=["part", "note"])
@@ -149,7 +173,17 @@ def main_scores() -> None:
         mae.columns = [f"{int(c):,}-" for c in mae.columns]
         print(f"MAE of {part} (mV) per 1,000 h after the cut-off (column = hours after the cut-off):")
         print(mae.round(1).to_string())
-    print(f"Saved: {config.SCORES_PARQUET} and {config.SCORES_BY_HORIZON_PARQUET.name}")
+    if len(diagnostics):
+        print("Split forecast of V: DIAGNOSTICS, NOT SCORES (R6 scores it by MAE and end miss only), mV:")
+        print(diagnostics.loc[diagnostics["kind"] == "overall", ["cutoff_h", "n", "bias_mV", "rmse_mV"]]
+              .round(2).to_string(index=False))
+        mae = diagnostics[diagnostics["kind"] == "per_1000_h"].pivot_table(index="cutoff_h", columns="from_h",
+                                                                          values="mae_mV", sort=False)
+        mae.columns = [f"{int(c):,}-" for c in mae.columns]
+        print("Its MAE (mV) per 1,000 h after the cut-off (diagnostic):")
+        print(mae.round(1).to_string())
+    print(f"Saved: {config.SCORES_PARQUET}, {config.SCORES_BY_HORIZON_PARQUET.name} and "
+          f"{config.SPLIT_DIAGNOSTICS_PARQUET.name}")
 
 
 def main(argv=None) -> None:

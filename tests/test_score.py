@@ -107,7 +107,8 @@ def test_useful_until():
 
 def test_score_tables_by_hand():
     truth, forecasts = made_up_scoring()
-    scores, by_h = score.score_tables(score.errors(forecasts, truth, "V"), truth)
+    scores, by_h, diagnostics = score.score_tables(score.errors(forecasts, truth, "V"), truth)
+    assert diagnostics.empty  # no split forecast here
     row = scores.iloc[0]
     e = np.array([1.0, -2, 0, -10, -20, -30, -40])
     assert row["n"] == 7 and row["bias_mV"] == pytest.approx(e.mean()) and row["mae_mV"] == pytest.approx(np.abs(e).mean())
@@ -123,15 +124,26 @@ def test_score_tables_by_hand():
 
 
 def test_forecasts_without_a_band_score_mae_and_end_miss_only():
-    """Step 8b: the split forecast has no band; bias, MAE, RMSE and end miss as usual, the band scores NaN."""
+    """Step 8b: the split forecast has no band, so the band scores are NaN. R6 scores it by MAE and end miss only
+    (Codex fix 5): its bias, RMSE and per-1,000 h rows are diagnostics, not scores."""
     truth, forecasts = made_up_scoring()
     split = forecasts.assign(model="split", se=np.nan, low=np.nan, high=np.nan)
-    scores, by_h = score.score_tables(score.errors(split, truth, "V"), truth)
+    scores, by_h, diagnostics = score.score_tables(score.errors(split, truth, "V"), truth)
     row = scores.iloc[0]
     assert row["model"] == "split" and row["n"] == 7 and row["mae_mV"] == pytest.approx(103 / 7)
-    assert row["end_miss_mV"] == pytest.approx(-30.0)
-    assert np.isnan(row["coverage"]) and np.isnan(row["band_width_mV"]) and np.isnan(row["useful_until_h"])
-    assert by_h["n"].sum() == 7
+    assert row["end_miss_mV"] == pytest.approx(-30.0) and row["note"] == score.SPLIT_NOTE
+    assert row[["bias_mV", "rmse_mV", "coverage", "band_width_mV", "useful_until_h"]].isna().all()
+    assert by_h.empty  # its per-1,000 h rows are diagnostics
+    d = diagnostics.set_index("kind")
+    e = np.array([1.0, -2, 0, -10, -20, -30, -40])
+    assert d.loc["overall", "n"] == 7 and d.loc["overall", "bias_mV"] == pytest.approx(e.mean())
+    assert d.loc["overall", "rmse_mV"] == pytest.approx(np.sqrt(np.mean(e ** 2)))
+    assert d.loc["per_1000_h", "n"].sum() == 7 and (diagnostics["note"] == score.DIAGNOSTIC_NOTE).all()
+    # the same numbers as when the split forecast was scored like a model (before fix 5)
+    named, named_h, _ = score.score_tables(score.errors(split.assign(model="straight"), truth, "V"), truth)
+    assert d.loc["overall", ["n", "bias_mV", "rmse_mV"]].tolist() == named.loc[0, ["n", "bias_mV", "rmse_mV"]].tolist()
+    cols = ["from_h", "to_h", "n", "bias_mV", "mae_mV", "rmse_mV"]
+    assert d.loc["per_1000_h", cols].to_numpy().tolist() == named_h[cols].to_numpy().tolist()
     mixed = forecasts.copy()
     mixed.loc[0, "low"] = np.nan
     with pytest.raises(ValueError, match="band"):
@@ -143,7 +155,7 @@ def test_catalyst_3c_scores_carry_the_noise_warning():
     truth["catalyst_3c"] = truth["V"]
     both = pd.concat([forecasts, forecasts.assign(part="catalyst_3c")], ignore_index=True)
     err = pd.concat([score.errors(both, truth, p) for p in ["V", "catalyst_3c"]], ignore_index=True)
-    scores, _ = score.score_tables(err, truth)
+    scores = score.score_tables(err, truth)[0]
     notes = scores.set_index("part")["note"]
     assert notes["V"] == "" and notes["catalyst_3c"] == score.CATALYST_3C_WARNING
     assert "4,640 h" in score.CATALYST_3C_WARNING and "6.8 to 9.6 mV" in score.CATALYST_3C_WARNING
@@ -188,7 +200,7 @@ def test_full_scores_of_v(full_truth):
         pytest.skip("run `python -m pemwe.forecast` first")
     truth = full_truth[2]
     forecasts = pd.read_parquet(config.FORECASTS_PARQUET)
-    scores, by_h = score.score_tables(score.errors(forecasts, truth, "V"), truth)
+    scores, by_h, diagnostics = score.score_tables(score.errors(forecasts, truth, "V"), truth)
     s = scores.set_index(["cutoff_h", "model"])
     for cutoff_h, n in [(1000, 217), (2000, 198), (5000, 141)]:  # the used check-ups after each cut-off
         assert (s.xs(cutoff_h, level="cutoff_h")["n"] == n).all()
@@ -198,12 +210,14 @@ def test_full_scores_of_v(full_truth):
     assert straight["mae_mV"].tolist() == pytest.approx([57.28, 39.24, 3.84], abs=0.01)
     assert straight["end_miss_mV"].tolist() == pytest.approx([115.44, 74.46, 0.09], abs=0.01)
     assert s.loc[(2000, "later_half"), "coverage"] == 1.0 and np.isnan(s.loc[(2000, "later_half"), "useful_until_h"])
-    assert by_h.groupby(["cutoff_h", "model"])["n"].sum().tolist() == [217] * 5 + [198] * 5 + [141] * 5  # 4 + split
+    assert by_h.groupby(["cutoff_h", "model"])["n"].sum().tolist() == [217] * 4 + [198] * 4 + [141] * 4
+    per_h = diagnostics[diagnostics["kind"] == "per_1000_h"]  # the split forecast's (Codex fix 5)
+    assert per_h.groupby("cutoff_h")["n"].sum().tolist() == [217, 198, 141]
     # step 8b: the split forecast, first seen on 18 Dec 2026; no band, so no coverage
     split = s.xs("split", level="model")
     assert split["mae_mV"].tolist() == pytest.approx([59.70, 32.66, 16.90], abs=0.01)
     assert split["end_miss_mV"].tolist() == pytest.approx([-118.98, -66.27, -25.06], abs=0.01)
-    assert split[["coverage", "band_width_mV", "useful_until_h"]].isna().all().all()
+    assert split[["bias_mV", "rmse_mV", "coverage", "band_width_mV", "useful_until_h"]].isna().all().all()
 
 
 @needs_full
@@ -214,15 +228,21 @@ def test_full_scores_of_the_parts(full_truth):
     truth = full_truth[2]
     forecasts = pd.read_parquet(config.FORECASTS_PARQUET)
     err = pd.concat([score.errors(forecasts, truth, p) for p in score.PARTS], ignore_index=True)
-    s = score.score_tables(err, truth)[0].set_index(["part", "model"])
+    scores, _, diagnostics = score.score_tables(err, truth)
+    s = scores.set_index(["part", "model"])
+    d = diagnostics[diagnostics["kind"] == "overall"].set_index(["part", "model"])
     assert s.loc[("resistance", "straight"), "mae_mV"].tolist() == pytest.approx([103.89, 49.55, 28.25], abs=0.01)
     assert s.loc[("catalyst_rest", "log"), "mae_mV"].tolist() == pytest.approx([4.49, 1.94, 1.97], abs=0.01)
     assert s.loc[("catalyst_3c", "log"), "mae_mV"].tolist() == pytest.approx([26.20, 20.67, 7.87], abs=0.01)
-    assert (s.loc["catalyst_3c", "note"] == score.CATALYST_3C_WARNING).all() and (s.drop(index="catalyst_3c")["note"] == "").all()
+    assert (s.loc["catalyst_3c", "note"] == score.CATALYST_3C_WARNING).all()
+    assert (s.loc[("V", "split"), "note"] == score.SPLIT_NOTE).all()
+    assert (s.drop(index="catalyst_3c").drop(index=("V", "split"))["note"] == "").all()
     # bias and end miss add up: V = 1.18 V + resistance + catalyst_rest on the same check-ups (one model at a time)
     for col in ["bias_mV", "end_miss_mV"]:
         added = s.loc["resistance", col] + s.loc["catalyst_rest", col]
         assert s.loc["V", col].drop(index="split").to_numpy() == pytest.approx(added.to_numpy(), abs=1e-9)
         # step 8b: the split forecast = 1.18 V + later-half resistance + ln(t) catalyst_rest, so its misses add up too
+        # (its bias is a diagnostic, Codex fix 5)
         added = s.loc[("resistance", "later_half"), col].to_numpy() + s.loc[("catalyst_rest", "log"), col].to_numpy()
-        assert s.loc[("V", "split"), col].to_numpy() == pytest.approx(added, abs=1e-9)
+        got = (d if col == "bias_mV" else s).loc[("V", "split"), col].to_numpy()
+        assert got == pytest.approx(added, abs=1e-9)

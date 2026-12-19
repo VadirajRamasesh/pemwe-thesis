@@ -39,12 +39,18 @@ def made_up_errors(scores):
 
 
 def made_up():
+    """Scores as score.score_tables writes them (the split forecast's bias moved to its diagnostics, R6), the errors
+    at each check-up and the diagnostics."""
     s = made_up_scores()
-    return s, made_up_errors(s)
+    is_split = s["model"] == "split"
+    diagnostics = s.loc[is_split, ["cutoff_h", "part", "model", "n", "bias_mV"]].assign(kind="overall")
+    err = made_up_errors(s)
+    s.loc[is_split, "bias_mV"] = np.nan
+    return s, err, diagnostics
 
 
 def test_comparison_by_hand():
-    comp = compare.comparison_table(*made_up()).set_index(["cutoff_h", "model"])
+    comp = compare.comparison_table(*made_up()[:2]).set_index(["cutoff_h", "model"])
     assert len(comp) == 8
     straight = comp.loc[(1000, "straight")]
     assert straight["split_mae_mV"] == 6.2 and straight["split_end_miss_mV"] == -13.0
@@ -67,10 +73,20 @@ def test_miss_by_part_by_hand():
 
 
 def test_parts_must_add_up_to_v():
-    s, err = made_up()
+    s, err, diagnostics = made_up()
     s.loc[(s["cutoff_h"] == 1000) & (s["part"] == "V") & (s["model"] == "straight"), "end_miss_mV"] += 0.01
     with pytest.raises(ValueError, match="end_miss does not add up"):
-        compare.miss_by_part(s, err)
+        compare.miss_by_part(s, err, diagnostics)
+
+
+def test_the_split_bias_comes_from_its_diagnostics():
+    """Codex fix 5: the split forecast's bias is a diagnostic; without it the miss by part is refused."""
+    s, err, diagnostics = made_up()
+    with pytest.raises(ValueError, match="diagnostics do not match"):
+        compare.miss_by_part(s, err, diagnostics.iloc[0:0])
+    diagnostics.loc[:, "bias_mV"] += 0.01  # a wrong bias no longer adds up
+    with pytest.raises(ValueError, match="bias does not add up"):
+        compare.miss_by_part(s, err, diagnostics)
 
 
 def one(d, cutoff_h, part, model):
@@ -79,37 +95,37 @@ def one(d, cutoff_h, part, model):
 
 def test_same_check_ups_are_required():
     """A forecast scored on fewer check-ups (one left out) is refused."""
-    s, err = made_up()
+    s, err, _ = made_up()
     s.loc[one(s, 1000, "V", "split"), "n"] = 29
     err = err[~(one(err, 1000, "V", "split") & (err["loop"] == 3))]
     with pytest.raises(ValueError, match="same check-ups"):
         compare.comparison_table(s, err)
-    s, err = made_up()
+    s, err, diagnostics = made_up()
     s.loc[one(s, 2000, "resistance", "later_half"), "n"] = 29
     err = err[~(one(err, 2000, "resistance", "later_half") & (err["loop"] == 3))]
     with pytest.raises(ValueError, match="same check-ups"):
-        compare.miss_by_part(s, err)
+        compare.miss_by_part(s, err, diagnostics)
 
 
 @pytest.mark.parametrize("loop", [3, 28])  # one before the end window, one in it
 def test_same_check_ups_not_only_the_same_number(loop):
     """Codex fix 4: the same number of check-ups, but one different, is refused (in the comparison and in the
     miss by part)."""
-    s, err = made_up()
+    s, err, diagnostics = made_up()
     err.loc[one(err, 1000, "V", "split") & (err["loop"] == loop), "loop"] = 31
     with pytest.raises(ValueError, match="same check-ups"):
         compare.comparison_table(s, err)
     with pytest.raises(ValueError, match="same check-ups"):
-        compare.miss_by_part(s, err)
-    s, err = made_up()
+        compare.miss_by_part(s, err, diagnostics)
+    s, err, diagnostics = made_up()
     err.loc[one(err, 2000, "catalyst_rest", "flat") & (err["loop"] == loop), "loop"] = 31
     compare.comparison_table(s, err)  # the comparison reads only V
     with pytest.raises(ValueError, match="same check-ups"):
-        compare.miss_by_part(s, err)
+        compare.miss_by_part(s, err, diagnostics)
 
 
 def test_errors_must_match_the_scores():
-    s, err = made_up()
+    s, err, _ = made_up()
     err = err[~(one(err, 1000, "V", "log") & (err["loop"] == 30))]  # n_end in the scores is still 5
     with pytest.raises(ValueError, match="do not match the scores"):
         compare.comparison_table(s, err)
@@ -124,12 +140,13 @@ def full_scores():
     truth = pd.read_parquet(config.TRUTH_PARQUET)
     forecasts = pd.read_parquet(config.FORECASTS_PARQUET)
     err = compare.errors_at_checkups(forecasts, truth)
-    return score.score_tables(err, truth)[0], err
+    scores, _, diagnostics = score.score_tables(err, truth)
+    return scores, err, diagnostics
 
 
 def test_full_comparison(full_scores):
     """First seen on 18 Dec 2026 (step 8c); development evidence (R1)."""
-    comp = compare.comparison_table(*full_scores).set_index(["cutoff_h", "model"])
+    comp = compare.comparison_table(*full_scores[:2]).set_index(["cutoff_h", "model"])
     assert len(comp) == 12 and comp["split_mae_mV"].notna().all()
     assert comp["mae_split_minus_model_mV"].tolist() == pytest.approx(
         [2.42, 20.67, 27.55, 18.20, -6.58, 0.21, 8.31, 26.99, 13.06, -16.07, -10.62, -1.58], abs=0.01)

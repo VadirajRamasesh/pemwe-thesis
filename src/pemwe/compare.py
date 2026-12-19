@@ -1,8 +1,9 @@
 """Step 8c: the main comparison (TEST_RULES.md, R6) and which part carries the miss of V.
 
 Run it with:  python -m pemwe.compare   (after python -m pemwe.score --forecasts)
-It reads scores.parquet (step 7d), and forecasts.parquet and truth.parquet to recompute the error at each check-up
-with the scorer's own function (score.errors), and writes, in mV:
+It reads scores.parquet and split_diagnostics.parquet (step 7d; the split forecast's bias is a diagnostic, R6),
+and forecasts.parquet and truth.parquet to recompute the error at each check-up with the scorer's own function
+(score.errors), and writes, in mV:
 - comparison.parquet: for every cut-off and each of the four models fitted to V (R4), the model's MAE and end miss
   next to those of the split forecast (step 8b), and the differences split - model: in MAE, and in the size of the
   end miss (|end miss|). Negative = the split forecast misses less. Both are scored on the same check-ups: the same
@@ -58,13 +59,18 @@ def comparison_table(scores: pd.DataFrame, err: pd.DataFrame) -> pd.DataFrame:
     return d.drop(columns=["split_n", "split_n_end"]).reset_index(drop=True)
 
 
-def miss_by_part(scores: pd.DataFrame, err: pd.DataFrame) -> pd.DataFrame:
+def miss_by_part(scores: pd.DataFrame, err: pd.DataFrame, diagnostics: pd.DataFrame) -> pd.DataFrame:
     """R6 which part carries the miss: V's bias and end miss and those of the two parts that make each forecast.
     err: the errors at each check-up (score.errors), to check that V and the parts are scored on the same
-    check-ups."""
+    check-ups. diagnostics: the split forecast's bias (a diagnostic, not a score; R6), from score.score_tables."""
     makers = {model: {"resistance": model, "catalyst_rest": model} for model in forecast.MODELS}
     makers[SPLIT_MODEL] = forecast.SPLIT
-    s = scores.set_index(["cutoff_h", "part", "model"])
+    s = scores.set_index(["cutoff_h", "part", "model"]).copy()
+    d = diagnostics[diagnostics["kind"] == "overall"].set_index(["cutoff_h", "part", "model"])
+    split_rows = s.index[s.index.get_level_values("model") == SPLIT_MODEL]
+    if not (split_rows.isin(d.index).all() and d.index.isin(s.index).all()):
+        raise ValueError("the split forecast's diagnostics do not match its scores")
+    s.loc[d.index, "bias_mV"] = d["bias_mV"]
     rows = []
     for cutoff_h in sorted(scores["cutoff_h"].unique()):
         for v_model, parts in makers.items():
@@ -95,11 +101,13 @@ def errors_at_checkups(forecasts: pd.DataFrame, truth: pd.DataFrame) -> pd.DataF
 
 
 def main() -> None:
-    print("Reading scores.parquet (step 7d), and forecasts.parquet and truth.parquet (errors at each check-up) ...")
+    print("Reading scores.parquet and split_diagnostics.parquet (step 7d), and forecasts.parquet and truth.parquet"
+          " (errors at each check-up) ...")
     scores = pd.read_parquet(config.SCORES_PARQUET)
+    diagnostics = pd.read_parquet(config.SPLIT_DIAGNOSTICS_PARQUET)
     err = errors_at_checkups(pd.read_parquet(config.FORECASTS_PARQUET), pd.read_parquet(config.TRUTH_PARQUET))
     comp = comparison_table(scores, err)
-    miss = miss_by_part(scores, err)
+    miss = miss_by_part(scores, err, diagnostics)
     comp.to_parquet(config.COMPARISON_PARQUET, index=False)
     miss.to_parquet(config.MISS_BY_PART_PARQUET, index=False)
 

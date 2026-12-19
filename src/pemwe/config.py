@@ -121,6 +121,9 @@ FORECASTS_PARQUET = PROCESSED_DIR / "forecasts.parquet"
 # the cut-off.
 SCORES_PARQUET = PROCESSED_DIR / "scores.parquet"
 SCORES_BY_HORIZON_PARQUET = PROCESSED_DIR / "scores_by_horizon.parquet"
+# The split forecast's bias, RMSE and per-1,000 h errors: diagnostics, not scores (R6 scores it by MAE and end miss
+# only; Codex review of steps 5b to 8, fix 5).
+SPLIT_DIAGNOSTICS_PARQUET = PROCESSED_DIR / "split_diagnostics.parquet"
 
 # Output of step 8c: the main comparison (TEST_RULES.md, R6: the split forecast against each of the four models
 # fitted to V) and which part carries the miss of V.
